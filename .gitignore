@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+
+# Secrets & Local Configs (NEVER COMMIT API KEYS)
+*api_key*
+*.key
+config.json
+.env
+.env.*
+
+# Local Audio & Logs
+*.wav
+*.mp3
+*.ogg
+*.flac
+*.log
+Voice_Notes.txt
+
+# Editor / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
