@@ -3,55 +3,103 @@ set -e
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APPS_DIR="$HOME/.local/share/applications"
-KGLOBAL_DIR="$HOME/.local/share/kglobalaccel"
+AUTOSTART_DIR="$HOME/.config/autostart"
+SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
 
 mkdir -p "$APPS_DIR"
-mkdir -p "$KGLOBAL_DIR"
+mkdir -p "$AUTOSTART_DIR"
+mkdir -p "$SYSTEMD_USER_DIR"
 
+# 1. Desktop Entry for Application Launcher & KRunner (Alt+Space search)
 DESKTOP_ENTRY="$APPS_DIR/whisper-voice-typing.desktop"
 
 cat <<EOF > "$DESKTOP_ENTRY"
 [Desktop Entry]
 Type=Application
-Name=Whisper Voice Typing
-GenericName=Voice to Text Dictation
-Comment=Voice-to-Text using Groq Whisper Large V3 Turbo with Super+Space
-Exec=$APP_DIR/toggle.sh
+Name=Voice Typing & Dictation (Whisper AI)
+GenericName=Voice to Text Dictation & Notes
+Comment=Fast AI Voice-to-Text dictation and voice notepad powered by Groq Whisper Turbo
+Exec=/usr/bin/python3 $APP_DIR/whisper_app.py
 Icon=audio-input-microphone
 Terminal=false
-Categories=Utility;AudioVideo;
+Categories=Utility;Audio;Office;Accessibility;
+Keywords=voice;speech;dictate;dictation;whisper;typing;audio;groq;microphone;mic;notes;record;talk;stt;sound;
 StartupNotify=false
-X-KDE-GlobalAccel-CommandShortcut=true
-X-KDE-Shortcuts=Meta+Space
+Actions=ToggleRecord;ShowNotepad;
+
+[Desktop Action ToggleRecord]
+Name=Start / Stop Voice Recording
+Exec=$APP_DIR/toggle.sh
+Icon=media-record
+
+[Desktop Action ShowNotepad]
+Name=Open Voice Notepad & Settings
+Exec=/usr/bin/python3 $APP_DIR/whisper_app.py --show
+Icon=accessories-text-editor
 EOF
 
 chmod +x "$DESKTOP_ENTRY"
-cp -f "$DESKTOP_ENTRY" "$KGLOBAL_DIR/whisper-voice-typing.desktop"
 
-# Register shortcut in KDE Plasma 6
-kwriteconfig6 --file kglobalshortcutsrc --group "services" --group "whisper-voice-typing.desktop" --key "_launch" "Meta+Space,Meta+Space,Whisper Voice Typing"
+# Clean up any conflicting global launch shortcut in kglobalshortcutsrc
+if command -v kwriteconfig6 &>/dev/null; then
+    kwriteconfig6 --file kglobalshortcutsrc --group "services" --group "whisper-voice-typing.desktop" --key "_launch" "none,none,none"
+fi
 
-# Rebuild KDE service cache and reconfigure KWin
+# Rebuild KDE service cache
 if command -v kbuildsycoca6 &>/dev/null; then
     kbuildsycoca6 --noincremental
 fi
 
-if command -v qdbus-qt6 &>/dev/null; then
-    qdbus-qt6 org.kde.KWin /KWin org.kde.KWin.reconfigure 2>/dev/null || true
-fi
-
-# Create desktop launcher on ~/Desktop
-DESKTOP_ICON="$HOME/Desktop/Whisper Voice Typing.desktop"
-cat <<EOF > "$DESKTOP_ICON"
+# 2. Configure Autostart on Boot / Login (XDG Autostart & Systemd User Service)
+AUTOSTART_DESKTOP="$AUTOSTART_DIR/whisper-voice-typing.desktop"
+cat <<EOF > "$AUTOSTART_DESKTOP"
 [Desktop Entry]
 Type=Application
-Name=Whisper Voice Typing & Notepad
-Comment=Voice-to-Text Dictation (Groq Whisper Turbo)
-Exec=$APP_DIR/whisper_app.py
+Name=Whisper Voice Typing Daemon
+GenericName=Voice to Text Dictation
+Comment=Starts Whisper Voice Dictation background daemon on user login
+Exec=/usr/bin/python3 $APP_DIR/whisper_app.py --daemon
 Icon=audio-input-microphone
 Terminal=false
-Categories=Utility;
+Categories=Utility;AudioVideo;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true
+X-KDE-autostart-after=panel
+X-KDE-autostart-phase=2
 EOF
-chmod +x "$DESKTOP_ICON"
+chmod +x "$AUTOSTART_DESKTOP"
 
-echo "✅ Super+Space shortcut and desktop launcher successfully configured!"
+SYSTEMD_SERVICE="$SYSTEMD_USER_DIR/whisper-voice-typing.service"
+cat <<EOF > "$SYSTEMD_SERVICE"
+[Unit]
+Description=Whisper Voice Typing Daemon (Groq Turbo)
+After=graphical-session.target pipewire.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 $APP_DIR/whisper_app.py --daemon
+Restart=on-failure
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=graphical-session.target default.target
+EOF
+
+if command -v systemctl &>/dev/null; then
+    systemctl --user daemon-reload || true
+    systemctl --user enable whisper-voice-typing.service || true
+    systemctl --user restart whisper-voice-typing.service || true
+fi
+
+# 3. Create desktop launcher on ~/Desktop
+DESKTOP_ICON="$HOME/Desktop/Whisper Voice Typing.desktop"
+cp -f "$DESKTOP_ENTRY" "$DESKTOP_ICON"
+chmod +x "$DESKTOP_ICON"
+gio set "$DESKTOP_ICON" metadata::trusted true 2>/dev/null || true
+
+echo "✅ Whisper Voice Typing successfully registered:"
+echo "   • Autostart on boot/login enabled via systemd and ~/.config/autostart"
+echo "   • Searchable in KRunner (Alt+Space) with keywords 'voice', 'speech', 'whisper', etc."
+echo "   • Desktop icon created at ~/Desktop/Whisper Voice Typing.desktop"

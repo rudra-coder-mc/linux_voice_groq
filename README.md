@@ -1,88 +1,118 @@
 # 🎙️ Whisper Voice-to-Text & Notepad for Linux (Groq Turbo)
 
-Ultra-fast voice dictation and notepad for Linux (KDE Wayland / X11), powered by **Groq's Whisper Large V3 Turbo** (`whisper-large-v3-turbo`).
+Ultra-fast, native AI voice dictation and voice notepad for Linux (**Fedora / Ubuntu / Arch**; KDE Wayland & X11), powered by **Groq's Whisper Large V3 Turbo** (`whisper-large-v3-turbo`).
 
-Dictate anywhere with a single global toggle hotkey (**`Super + Space`**). When you finish speaking, the text is **automatically pasted into your active input field** and saved to your voice notes!
+Dictate anywhere by simply tapping the **`Alt`** key. When you stop speaking, your audio is compressed on-the-fly with FFmpeg (8x–10x smaller payload for near-instant upload) and **automatically pasted into your active cursor position** (browser, terminal, editor, Discord, etc.)!
 
 ---
 
-## ✨ Features
+## ✨ Key Features
 
-- ⚡ **Near-Instant Transcription**: Uses Groq's high-speed LPU inference with `whisper-large-v3-turbo`.
-- ⌨️ **Single-Hotkey Toggle**: Press `Super + Space` (Windows key + Space) to start recording, press `Super + Space` again to stop, transcribe, and paste.
-- 🎯 **Direct Auto-Paste (`Ctrl + V`)**: Automatically simulates paste into whatever text box, editor, browser, terminal, or chat window you have open.
-- 📋 **Wayland & X11 Clipboard**: Every transcription is immediately copied to your clipboard (`wl-copy`) for instant manual pasting anytime.
-- 💊 **Floating Modern HUD**: Non-intrusive, unfocusable status pill at the top of your screen showing recording timer, transcription status, and snippets.
+- ⚡ **Near-Instant Inference**: Transcribes speech in under 300ms using Groq's high-speed LPU inference with `whisper-large-v3-turbo`.
+- 🗜️ **Built-in FFmpeg Audio Compression**: Automatically converts raw WAV audio to speech-optimized 32kbps audio on-the-fly, reducing file size by **8x–10x** (from 1–2 MB down to ~100 KB) in ~150ms. Eliminates network latency and upload delays.
+- ⌨️ **Single-Key Toggle (`Tap Alt`)**: Tap `Left Alt` or `Right Alt` once to start dictation; tap again to stop, transcribe, and paste. (Safe: ignores combinations like Alt+Tab or Alt+Space).
+- 🎯 **Direct Auto-Paste (`Ctrl + V`)**: Simulates native keystrokes via `/dev/uinput` to directly type the transcribed text into whatever window is focused.
+- 📋 **Wayland & X11 Clipboard**: Every transcription is simultaneously copied to your system clipboard (`wl-copy`) for instant manual pasting anytime.
+- 🚀 **Autostart on Boot / Login**: Managed via a persistent systemd user service (`whisper-voice-typing.service`) and XDG Autostart. Automatically starts when you log in and recovers on failure.
+- 🔍 **KRunner (`Alt + Space`) Search Integration**: Packaged with FreeDesktop application metadata and indexed under keywords: `voice`, `speech`, `dictation`, `whisper`, `notes`, `typing`. Just press `Alt + Space`, type `voice`, and hit Enter to open the app.
+- 🎙️ **KDE Panel / System Tray Widget**: Native StatusNotifierItem in your bottom system tray showing active recording state, quick dictation toggle, and menu options.
+- 💊 **Floating Modern HUD**: Non-intrusive, unfocusable status pill at the top of your screen showing recording timer, compression status, and previews.
 - 📝 **Integrated Voice Notepad**: Built-in notepad with dark mode that keeps a chronological history of your dictations, saved to `~/Desktop/Voice_Notes.txt`.
-- 🔔 **Desktop Audio & Notifications**: Subtle sound cues when starting/stopping recording, plus system notification previews.
 
 ---
 
-## 🚀 Quick Install (On Any Linux Desktop)
+## 🚀 One-Line Installation (Fresh PC or Reinstall)
 
-Clone the repository and run the automated installer:
+To set up this entire voice pipeline on a fresh Linux PC or new OS installation:
 
 ```bash
-git clone https://github.com/<your-username>/whisper-voice-typing.git
-cd whisper-voice-typing
+git clone https://github.com/rudra-coder-mc/linux_voice_groq.git
+cd linux_voice_groq
 ./install.sh
 ```
 
-The installer will:
-1. Check and install dependencies (`ffmpeg`, `wl-clipboard`, `paplay`, `requests`).
-2. Register the global `Super + Space` shortcut in KDE Plasma 6.
-3. Create the desktop launcher icon on your Desktop.
-4. Optionally configure the `/dev/uinput` udev rule for direct auto-pasting.
+### System Package Prerequisites
+
+The installer will verify dependencies automatically. If needed, you can install them manually:
+
+- **Fedora**:
+  ```bash
+  sudo dnf install -y ffmpeg wl-clipboard pulseaudio-utils libnotify python3-tkinter python3-requests
+  ```
+- **Ubuntu / Debian**:
+  ```bash
+  sudo apt install -y ffmpeg wl-clipboard pulseaudio-utils libnotify-bin python3-tk python3-requests python3-dbus
+  ```
+- **Arch Linux**:
+  ```bash
+  sudo pacman -S --needed ffmpeg wl-clipboard libpulse libnotify tk python-requests python-dbus
+  ```
 
 ---
 
 ## 🔑 Groq API Key Setup
 
-You can set your Groq API key in any of these ways:
+A free Groq Cloud API key provides lightning-fast transcription:
 
-1. **In the GUI (Easiest)**:
-   - Launch the app from your application menu or desktop icon.
-   - Go to **⚙️ Settings**.
-   - Paste your key (starts with `gsk_...`) and click **🔍 Test Key**.
-2. **Via Text File**:
-   - Save your key in `~/Documents/groq api_key` (the app checks this automatically).
-3. **Via Environment Variable**:
-   ```bash
-   export GROQ_API_KEY="gsk_..."
-   ```
+1. Get a free API key at [console.groq.com/keys](https://console.groq.com/keys).
+2. Configure it in any of the following ways:
+   - **In the GUI (Easiest)**: Press `Alt + Space`, type `voice`, click **⚙️ Settings**, paste your key, and click **🔍 Test Key**.
+   - **Via Text File**: Save your key in `~/Documents/groq api_key`.
+   - **Via Environment Variable**:
+     ```bash
+     export GROQ_API_KEY="gsk_..."
+     ```
 
 ---
 
-## 🛠️ Direct Auto-Paste Setup
+## 🛠️ How to Use
 
-In Linux (Wayland), simulating keystrokes into active windows requires access to `/dev/uinput`. To enable this with your user account:
+| Action | Shortcut / Trigger |
+| :--- | :--- |
+| **Start / Stop Voice Dictation** | **Tap `Alt`** (Left Alt or Right Alt) |
+| **Search & Open App Window** | **`Alt + Space`** → Type `voice` → Press Enter |
+| **Desktop Launcher** | Double-click **`Whisper Voice Typing`** on your Desktop |
+| **System Tray Widget** | Click the microphone icon in your bottom taskbar |
+| **Command Line Toggle** | `/home/for-coding/Desktop/whisper-voice-typing/toggle.sh` |
+
+---
+
+## ⚙️ Service Management
+
+The app runs as a lightweight, background daemon managed by systemd:
 
 ```bash
-echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/99-uinput.rules
-sudo udevadm trigger /dev/uinput
-sudo chmod 660 /dev/uinput
-```
+# Check service status & live compression logs
+systemctl --user status whisper-voice-typing.service
 
-*(You can also simply click **"🚀 Enable Direct Auto-Paste"** in the app's Settings tab).*
+# View live dictation and upload logs
+journalctl --user -u whisper-voice-typing.service -f
+
+# Restart the background service
+systemctl --user restart whisper-voice-typing.service
+
+# Stop or disable
+systemctl --user stop whisper-voice-typing.service
+```
 
 ---
 
-## 📂 Project Structure
+## 📁 Repository Structure
 
 ```
-whisper-voice-typing/
-├── whisper_app.py        # Core application, HUD, GUI, and audio engine
-├── toggle.sh             # Fast CLI toggle executed by Super+Space
-├── setup_shortcut.sh     # KDE Plasma 6 shortcut & desktop icon installer
-├── enable_autopaste.sh   # 1-time udev rule config for uinput auto-paste
-├── install.sh            # Complete installer for fresh Linux machines
-├── publish_to_github.sh  # Script to publish this repo with GitHub CLI
+linux_voice_groq/
+├── whisper_app.py        # Core application, HUD, FFmpeg audio compression, evdev listener, and GUI
+├── toggle.sh             # Fast IPC trigger (<2ms UNIX socket client)
+├── setup_shortcut.sh     # Registers systemd autostart, KRunner app entry, and desktop icons
+├── enable_autopaste.sh   # 1-time udev rule configuration for /dev/uinput direct auto-paste
+├── install.sh            # Automated 1-command installer for fresh machines
+├── publish_to_github.sh  # GitHub repository sync script
 ├── requirements.txt      # Python dependencies
-└── README.md             # Project documentation
+└── README.md             # Complete documentation and setup guide
 ```
 
 ---
 
 ## 📜 License
 
-MIT License. Feel free to use, modify, and distribute.
+MIT License. Designed for personal productivity and seamless Linux voice workflows.

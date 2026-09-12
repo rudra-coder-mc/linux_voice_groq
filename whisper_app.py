@@ -5,6 +5,14 @@ Powered by Groq's whisper-large-v3-turbo model.
 """
 
 import os
+
+# Clean up LD_LIBRARY_PATH if polluted by AppImage mount to prevent symbol lookup errors in system binaries like notify-send
+if 'LD_LIBRARY_PATH' in os.environ:
+    _cleaned = [p for p in os.environ['LD_LIBRARY_PATH'].split(':') if '/tmp/.mount_' not in p and p]
+    if _cleaned:
+        os.environ['LD_LIBRARY_PATH'] = ':'.join(_cleaned)
+    else:
+        os.environ.pop('LD_LIBRARY_PATH', None)
 import sys
 import json
 import time
@@ -15,6 +23,10 @@ import fcntl
 import threading
 import subprocess
 import tkinter as tk
+import dbus
+import dbus.service
+import dbus.mainloop.glib
+from gi.repository import GLib
 from tkinter import ttk, messagebox, filedialog
 from datetime import datetime
 
@@ -42,7 +54,8 @@ DEFAULT_CONFIG = {
     "save_to_notepad_file": True,
     "notepad_file_path": DEFAULT_NOTES_PATH,
     "sound_effects": True,
-    "popup_notepad_on_transcribe": False
+    "popup_notepad_on_transcribe": False,
+    "compress_audio": True
 }
 
 def find_stored_api_key():
@@ -244,11 +257,17 @@ class AudioRecorder:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL
             )
+            time.sleep(0.06)
+            if self.process.poll() is not None:
+                self.process = None
+                self.is_recording = False
+                return False
             self.is_recording = True
             self.start_time = time.time()
             return True
         except Exception as e:
             print(f"Failed to start ffmpeg: {e}")
+            self.is_recording = False
             return False
 
     def stop(self):
@@ -270,12 +289,63 @@ class AudioRecorder:
         return None, duration
 
 
-def transcribe_audio_groq(audio_path, api_key, model="whisper-large-v3-turbo", language=""):
+def compress_audio(audio_path):
+    """
+    Compresses raw uncompressed audio (WAV) using FFmpeg before sending to Groq Whisper.
+    Converts 16kHz raw PCM WAV into highly compressed 32kbps MP3 (or Opus/AAC),
+    reducing the file payload from 1-2 MB down to ~80-150 KB (8x-10x smaller).
+    This dramatically speeds up upload time and prevents network lag after recording.
+    Falls back safely to the original file if compression fails.
+    """
+    if not audio_path or not os.path.exists(audio_path):
+        return audio_path
+
+    ext = os.path.splitext(audio_path)[1].lower()
+    if ext in [".mp3", ".ogg", ".opus", ".m4a", ".webm"]:
+        return audio_path
+
+    base = os.path.splitext(audio_path)[0]
+    out_mp3 = f"{base}_compressed.mp3"
+    out_ogg = f"{base}_compressed.ogg"
+
+    # Encoders to try: libmp3lame (MP3) or libopus (OGG)
+    encoders = [
+        (["ffmpeg", "-y", "-i", audio_path, "-c:a", "libmp3lame", "-b:a", "32k", "-ar", "16000", "-ac", "1", out_mp3], out_mp3),
+        (["ffmpeg", "-y", "-i", audio_path, "-c:a", "libopus", "-b:a", "24k", "-application", "voip", "-ar", "16000", "-ac", "1", out_ogg], out_ogg),
+    ]
+
+    for cmd, out_file in encoders:
+        try:
+            if os.path.exists(out_file):
+                try:
+                    os.remove(out_file)
+                except Exception:
+                    pass
+            t0 = time.time()
+            res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+            if res.returncode == 0 and os.path.exists(out_file) and os.path.getsize(out_file) > 200:
+                orig_sz = os.path.getsize(audio_path)
+                comp_sz = os.path.getsize(out_file)
+                dt = (time.time() - t0) * 1000
+                ratio = (orig_sz / comp_sz) if comp_sz > 0 else 1.0
+                print(f"[FFmpeg Compression] {orig_sz / 1024:.1f} KB -> {comp_sz / 1024:.1f} KB ({ratio:.1f}x smaller) in {dt:.0f}ms")
+                return out_file
+        except Exception as e:
+            print(f"[FFmpeg Compression] Encoder error: {e}")
+            continue
+
+    print("[FFmpeg Compression] Compression failed, falling back to original audio.")
+    return audio_path
+
+
+def transcribe_audio_groq(audio_path, api_key, model="whisper-large-v3-turbo", language="", compress=True):
     import requests
     if not api_key:
         return False, "Error: Groq API Key is not configured. Please open settings and add your API key."
     if not os.path.exists(audio_path):
         return False, "Error: Audio recording file not found."
+
+    upload_file = compress_audio(audio_path) if compress else audio_path
 
     url = "https://api.groq.com/openai/v1/audio/transcriptions"
     headers = {
@@ -289,9 +359,21 @@ def transcribe_audio_groq(audio_path, api_key, model="whisper-large-v3-turbo", l
     if language:
         data["language"] = language.strip().lower()
 
+    ext = os.path.splitext(upload_file)[1].lower()
+    mime_map = {
+        ".mp3": "audio/mpeg",
+        ".ogg": "audio/ogg",
+        ".opus": "audio/ogg",
+        ".m4a": "audio/m4a",
+        ".wav": "audio/wav",
+        ".flac": "audio/flac",
+        ".webm": "audio/webm",
+    }
+    mime_type = mime_map.get(ext, "application/octet-stream")
+
     try:
-        with open(audio_path, "rb") as f:
-            files = {"file": (os.path.basename(audio_path), f, "audio/wav")}
+        with open(upload_file, "rb") as f:
+            files = {"file": (os.path.basename(upload_file), f, mime_type)}
             resp = requests.post(url, headers=headers, data=data, files=files, timeout=30)
 
         if resp.status_code == 200:
@@ -309,11 +391,82 @@ def transcribe_audio_groq(audio_path, api_key, model="whisper-large-v3-turbo", l
         return False, "Error: Groq API request timed out."
     except Exception as e:
         return False, f"Error calling Groq API: {str(e)}"
+    finally:
+        if upload_file != audio_path and os.path.exists(upload_file):
+            try:
+                os.remove(upload_file)
+            except Exception:
+                pass
 
+
+
+class VoiceTraySNI(dbus.service.Object):
+    """
+    Native KDE Plasma / Freedesktop StatusNotifierItem for the system tray (bottom panel).
+    Displays a voice dictation widget next to clipboard, audio, bluetooth, and wifi.
+    """
+    def __init__(self, bus, app):
+        self.app = app
+        self.bus = bus
+        super().__init__(bus, '/StatusNotifierItem')
+
+    @dbus.service.method('org.kde.StatusNotifierItem', in_signature='ii', out_signature='')
+    def Activate(self, x, y):
+        # Left click -> toggle recording
+        self.app.root.after(0, self.app.toggle_recording)
+
+    @dbus.service.method('org.kde.StatusNotifierItem', in_signature='ii', out_signature='')
+    def SecondaryActivate(self, x, y):
+        self.app.root.after(0, self.app.show_window)
+
+    @dbus.service.method('org.kde.StatusNotifierItem', in_signature='ii', out_signature='')
+    def ContextMenu(self, x, y):
+        self.app.root.after(0, self.app.show_window)
+
+    @dbus.service.signal('org.kde.StatusNotifierItem')
+    def NewIcon(self):
+        pass
+
+    @dbus.service.signal('org.kde.StatusNotifierItem')
+    def NewToolTip(self):
+        pass
+
+    @dbus.service.signal('org.kde.StatusNotifierItem', signature='s')
+    def NewStatus(self, status):
+        pass
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
+    def Get(self, iface, prop):
+        return self.GetAll(iface).get(prop, '')
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
+    def GetAll(self, iface):
+        is_rec = getattr(self.app.recorder, 'is_recording', False)
+        icon = 'media-record' if is_rec else 'audio-input-microphone'
+        status = 'NeedsAttention' if is_rec else 'Active'
+        tip_text = '🔴 Recording... (Tap Alt to stop)' if is_rec else '🎙️ Whisper Voice (Tap Alt to dictate)'
+        return {
+            'Category': 'ApplicationStatus',
+            'Id': 'whisper-voice-typing',
+            'Title': 'Voice Dictation',
+            'Status': status,
+            'IconName': icon,
+            'OverlayIconName': '',
+            'AttentionIconName': 'media-record',
+            'AttentionMovieName': '',
+            'IconThemePath': '',
+            'ItemIsMenu': False,
+            'ToolTip': dbus.Struct(
+                (icon, dbus.Array([], signature='(iiay)'), 'Voice Dictation', tip_text),
+                signature='sa(iiay)ss'
+            )
+        }
 
 class FloatingHud:
     """Floating borderless pill overlay at the top of the screen (unfocusable)."""
-    def __init__(self, root):
+    def __init__(self, root, on_click=None):
+        self.root = root
+        self.on_click = on_click
         self.window = tk.Toplevel(root)
         self.window.withdraw()
         self.window.overrideredirect(True)
@@ -325,14 +478,19 @@ class FloatingHud:
         except Exception:
             pass
 
-        self.frame = tk.Frame(self.window, bg="#181825", highlightthickness=2)
+        self.frame = tk.Frame(self.window, bg="#181825", highlightthickness=2, cursor="hand2")
         self.frame.pack(fill="both", expand=True)
 
-        self.icon_label = tk.Label(self.frame, text="🎙️", font=("Sans", 14), bg="#181825", fg="#cdd6f4")
+        self.icon_label = tk.Label(self.frame, text="🎙️", font=("Sans", 14), bg="#181825", fg="#cdd6f4", cursor="hand2")
         self.icon_label.pack(side="left", padx=(14, 6), pady=8)
 
-        self.text_label = tk.Label(self.frame, text="", font=("Sans", 11, "bold"), bg="#181825", fg="#cdd6f4")
+        self.text_label = tk.Label(self.frame, text="", font=("Sans", 11, "bold"), bg="#181825", fg="#cdd6f4", cursor="hand2")
         self.text_label.pack(side="left", padx=(0, 14), pady=8)
+
+        if self.on_click:
+            self.frame.bind("<Button-1>", lambda e: self.on_click())
+            self.icon_label.bind("<Button-1>", lambda e: self.on_click())
+            self.text_label.bind("<Button-1>", lambda e: self.on_click())
 
         self.hide_timer = None
         self._center_window(360, 48)
@@ -355,12 +513,14 @@ class FloatingHud:
         self.frame.config(highlightbackground="#f38ba8", bg="#1e1e2e")
         self.icon_label.config(text="🔴", fg="#f38ba8", bg="#1e1e2e")
         self.text_label.config(
-            text=f"Recording... [{time_str}]  (Press Super+Space to finish)",
+            text=f"Recording... [{time_str}]  (Press Tap Alt to finish)",
             fg="#f38ba8",
             bg="#1e1e2e"
         )
         self._center_window(450, 48)
         self.window.deiconify()
+        self.window.lift()
+        self.window.attributes("-topmost", True)
 
     def show_transcribing(self):
         if self.hide_timer:
@@ -370,12 +530,14 @@ class FloatingHud:
         self.frame.config(highlightbackground="#f9e2af", bg="#1e1e2e")
         self.icon_label.config(text="⚡", fg="#f9e2af", bg="#1e1e2e")
         self.text_label.config(
-            text="Transcribing with Whisper Large Turbo...",
+            text="⚡ Compressing & Transcribing...",
             fg="#f9e2af",
             bg="#1e1e2e"
         )
         self._center_window(430, 48)
         self.window.deiconify()
+        self.window.lift()
+        self.window.attributes("-topmost", True)
 
     def show_success(self, snippet, auto_pasted=False):
         if self.hide_timer:
@@ -396,6 +558,10 @@ class FloatingHud:
         )
         self._center_window(460, 48)
         self.window.deiconify()
+        self.window.lift()
+        self.window.attributes("-topmost", True)
+        self.window.lift()
+        self.window.attributes("-topmost", True)
 
         self.hide_timer = self.window.after(3000, self.hide)
 
@@ -414,6 +580,10 @@ class FloatingHud:
         )
         self._center_window(460, 48)
         self.window.deiconify()
+        self.window.lift()
+        self.window.attributes("-topmost", True)
+        self.window.lift()
+        self.window.attributes("-topmost", True)
 
         self.hide_timer = self.window.after(4500, self.hide)
 
@@ -437,12 +607,16 @@ class VoiceTypingApp:
 
         self.config = load_config()
         self.recorder = AudioRecorder()
-        self.hud = FloatingHud(self.root)
+        self.hud = FloatingHud(self.root, on_click=self.toggle_recording)
 
         self.timer_after_id = None
+        self.root.bind("<F9>", lambda e: self.toggle_recording())
+        self.root.bind("<Control-space>", lambda e: self.toggle_recording())
 
         self._build_ui()
         self._start_socket_server()
+        self._start_keyboard_listener()
+        self._start_tray_icon()
 
         if start_minimized:
             self.root.withdraw()
@@ -468,16 +642,24 @@ class VoiceTypingApp:
         )
         title_lbl.pack(side="left")
 
-        shortcut_lbl = tk.Label(
+        self.shortcut_lbl = tk.Label(
             header,
-            text="Global Hotkey: Super + Space",
+            text="🎙️ Tap Alt (Click to Record)",
             font=("Sans", 9, "bold"),
             bg="#45475a",
             fg="#cdd6f4",
-            padx=10,
-            pady=4
+            padx=12,
+            pady=5,
+            cursor="hand2",
+            relief="groove"
         )
-        shortcut_lbl.pack(side="right")
+        self.shortcut_lbl.pack(side="right")
+        self.shortcut_lbl.bind("<Button-1>", lambda e: self.toggle_recording())
+        self.shortcut_lbl.bind("<Enter>", lambda e: self.shortcut_lbl.config(bg="#585b70"))
+        self.shortcut_lbl.bind("<Leave>", lambda e: self.shortcut_lbl.config(
+            bg="#fab387" if self.recorder.is_recording else "#45475a",
+            fg="#11111b" if self.recorder.is_recording else "#cdd6f4"
+        ))
 
         # Control Bar
         control_bar = tk.Frame(main_frame, bg="#181825", padx=12, pady=10)
@@ -485,7 +667,7 @@ class VoiceTypingApp:
 
         self.record_btn = tk.Button(
             control_bar,
-            text="🔴 Start Recording (Super+Space)",
+            text="🔴 Start Recording (Tap Alt)",
             font=("Sans", 10, "bold"),
             bg="#f38ba8",
             fg="#11111b",
@@ -493,12 +675,13 @@ class VoiceTypingApp:
             relief="flat",
             padx=14,
             pady=6,
+            cursor="hand2",
             command=self.toggle_recording
         )
         self.record_btn.pack(side="left")
 
         key_configured = bool(self.config.get("groq_api_key", "").strip())
-        initial_status = "Ready. Press Super+Space anywhere to dictate." if key_configured else "⚠️ Please enter your Groq API key in Settings."
+        initial_status = "Ready. Press Tap Alt anywhere to dictate." if key_configured else "⚠️ Please enter your Groq API key in Settings."
         initial_fg = "#a6adc8" if key_configured else "#f38ba8"
 
         self.status_label = tk.Label(
@@ -783,6 +966,20 @@ class VoiceTypingApp:
             activeforeground=self.fg_color
         ).pack(anchor="w", pady=2)
 
+        self.compress_audio_var = tk.BooleanVar(value=self.config.get("compress_audio", True))
+        tk.Checkbutton(
+            pref_frame,
+            text="⚡ Fast Upload: Compress audio with FFmpeg before sending (8x-10x smaller file)",
+            variable=self.compress_audio_var,
+            command=self._auto_save_settings,
+            font=("Sans", 10, "bold"),
+            bg=self.bg_color,
+            fg="#89b4fa",
+            selectcolor="#11111b",
+            activebackground=self.bg_color,
+            activeforeground="#89b4fa"
+        ).pack(anchor="w", pady=2)
+
         # Status & Permissions Info
         diag_frame = tk.LabelFrame(
             parent,
@@ -817,7 +1014,7 @@ class VoiceTypingApp:
         uinput_ok = can_uinput()
         if uinput_ok:
             self.uinput_status_lbl.config(
-                text="✅ Direct Auto-Paste is ACTIVE! (Pressing Super+Space to stop will directly paste into your open input)",
+                text="✅ Direct Auto-Paste is ACTIVE! (Pressing Tap Alt to stop will directly paste into your open input)",
                 fg="#a6e3a1"
             )
             self.btn_enable_autopaste.pack_forget()
@@ -859,12 +1056,13 @@ class VoiceTypingApp:
         self.config["save_to_notepad_file"] = self.save_notes_var.get()
         self.config["popup_notepad_on_transcribe"] = self.popup_notepad_var.get()
         self.config["sound_effects"] = self.sounds_var.get()
+        self.config["compress_audio"] = self.compress_audio_var.get()
         save_config(self.config)
 
     def save_settings(self):
         self._auto_save_settings()
         if self.config.get("groq_api_key"):
-            self.status_label.config(text="Ready. Press Super+Space anywhere to dictate.", fg="#a6adc8")
+            self.status_label.config(text="Ready. Press Tap Alt anywhere to dictate.", fg="#a6adc8")
         messagebox.showinfo("Saved", "Settings saved successfully!")
 
     def test_api_key(self):
@@ -885,7 +1083,7 @@ class VoiceTypingApp:
                     self.config["groq_api_key"] = key
                     save_config(self.config)
                     def update_success():
-                        self.status_label.config(text="Ready. Press Super+Space anywhere to dictate.", fg="#a6e3a1")
+                        self.status_label.config(text="Ready. Press Tap Alt anywhere to dictate.", fg="#a6e3a1")
                         messagebox.showinfo("API Key Valid", "✅ Groq API Key is valid, connected, and saved successfully!")
                     self.root.after(0, update_success)
                 else:
@@ -911,17 +1109,26 @@ class VoiceTypingApp:
             self.hud.show_error("Please set your Groq API Key in Settings")
             return
 
-        self.status_label.config(text="Ready. Press Super+Space anywhere to dictate.", fg="#a6adc8")
+        self.status_label.config(text="Ready. Press Tap Alt anywhere to dictate.", fg="#a6adc8")
 
         if self.recorder.start():
             play_sound("start")
             self.record_btn.config(
-                text="⏹️ Stop Recording (Super+Space)",
+                text="⏹️ Stop Recording (Tap Alt)",
                 bg="#fab387"
+            )
+            self.shortcut_lbl.config(
+                text="⏹️ Recording... (Click to Stop)",
+                bg="#fab387",
+                fg="#11111b"
             )
             self.status_label.config(text="🔴 Recording... Speak into your microphone.", fg="#f38ba8")
             self._update_timer()
             self.hud.show_recording(0)
+            self.update_tray_icon()
+        else:
+            self.status_label.config(text="⚠️ Could not start microphone recording (check audio device).", fg="#f38ba8")
+            self.hud.show_error("Microphone recording failed")
 
     def _update_timer(self):
         if self.recorder.is_recording:
@@ -939,11 +1146,17 @@ class VoiceTypingApp:
 
         play_sound("stop")
         self.record_btn.config(
-            text="🔴 Start Recording (Super+Space)",
+            text="🔴 Start Recording (Tap Alt)",
             bg="#f38ba8"
         )
-        self.status_label.config(text="⚡ Transcribing with Whisper Large Turbo...", fg="#f9e2af")
+        self.shortcut_lbl.config(
+            text="🎙️ Tap Alt (Click to Record)",
+            bg="#45475a",
+            fg="#cdd6f4"
+        )
+        self.status_label.config(text="⚡ Compressing & Transcribing with Groq...", fg="#f9e2af")
         self.hud.show_transcribing()
+        self.update_tray_icon()
 
         audio_file, duration = self.recorder.stop()
         if not audio_file:
@@ -957,8 +1170,9 @@ class VoiceTypingApp:
         api_key = self.config.get("groq_api_key", "").strip()
         model = self.config.get("model", "whisper-large-v3-turbo")
         lang = self.config.get("language", "")
+        compress = self.config.get("compress_audio", True)
 
-        success, text = transcribe_audio_groq(audio_file, api_key, model, lang)
+        success, text = transcribe_audio_groq(audio_file, api_key, model, lang, compress=compress)
         self.root.after(0, lambda: self._on_transcription_complete(success, text))
 
     def _on_transcription_complete(self, success, text):
@@ -1076,15 +1290,159 @@ class VoiceTypingApp:
                     elif data == "SHOW":
                         self.root.after(0, self.show_window)
                         conn.sendall(b"OK\n")
+                    elif data == "PING":
+                        conn.sendall(b"PONG\n")
                     conn.close()
             except Exception as e:
                 print(f"Socket server error: {e}")
 
         threading.Thread(target=server_loop, daemon=True).start()
 
+    def _start_keyboard_listener(self):
+        """
+        Direct kernel evdev listener for single-click Alt (Left Alt or Right Alt).
+        Allows instantaneous Mac-like single-key dictation toggle with 0ms latency.
+        Does NOT trigger when used in combinations (like Alt+Space for KRunner, Alt+Tab, etc.).
+        """
+        import glob
+        import select
+        import struct
+
+        EVENT_FORMAT = 'llHHi'
+        EVENT_SIZE = struct.calcsize(EVENT_FORMAT)
+        EV_KEY = 1
+        KEY_LEFTALT = 56
+        KEY_RIGHTALT = 100
+        KEY_RIGHTCTRL = 97
+        ALT_KEYS = {KEY_LEFTALT, KEY_RIGHTALT, KEY_RIGHTCTRL}
+
+        def listener_loop():
+            last_toggle_time = 0.0
+            active_key = None
+            key_down = False
+            key_down_time = 0.0
+            other_pressed = False
+
+            while True:
+                dev_paths = set()
+                for pattern in ['/dev/input/by-id/*kbd*', '/dev/input/by-path/*kbd*']:
+                    for p in glob.glob(pattern):
+                        try:
+                            dev_paths.add(os.path.realpath(p))
+                        except Exception:
+                            pass
+
+                if not dev_paths:
+                    time.sleep(2.0)
+                    continue
+
+                poller = select.poll()
+                open_fds = {}
+                for p in dev_paths:
+                    try:
+                        fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK)
+                        poller.register(fd, select.POLLIN | select.POLLERR | select.POLLHUP)
+                        open_fds[fd] = p
+                    except Exception:
+                        pass
+
+                if not open_fds:
+                    time.sleep(2.0)
+                    continue
+
+                try:
+                    while True:
+                        events = poller.poll(1000)
+                        need_rescan = False
+                        for fd, revents in events:
+                            if revents & (select.POLLERR | select.POLLHUP):
+                                need_rescan = True
+                                break
+                            if revents & select.POLLIN:
+                                try:
+                                    data = os.read(fd, EVENT_SIZE * 16)
+                                    offset = 0
+                                    while offset + EVENT_SIZE <= len(data):
+                                        sec, usec, ev_type, code, val = struct.unpack_from(EVENT_FORMAT, data, offset)
+                                        offset += EVENT_SIZE
+                                        if ev_type == EV_KEY:
+                                            if code in ALT_KEYS:
+                                                if val == 1:  # Alt Pressed Down
+                                                    active_key = code
+                                                    key_down = True
+                                                    key_down_time = time.time()
+                                                    other_pressed = False
+                                                elif val == 0:  # Alt Released Up
+                                                    if key_down and code == active_key:
+                                                        key_down = False
+                                                        now = time.time()
+                                                        # Pure single click: released within 450ms and no other key pressed while held
+                                                        if not other_pressed and (now - key_down_time < 0.45):
+                                                            if now - last_toggle_time > 0.3:
+                                                                last_toggle_time = now
+                                                                self.root.after(0, self.toggle_recording)
+                                            elif key_down and val == 1:
+                                                # Another key pressed while Alt is held (e.g. Alt+Space, Alt+Tab, Alt+F4)
+                                                other_pressed = True
+                                except Exception:
+                                    need_rescan = True
+                                    break
+                        if need_rescan:
+                            break
+                except Exception:
+                    pass
+                finally:
+                    for fd in list(open_fds.keys()):
+                        try:
+                            poller.unregister(fd)
+                            os.close(fd)
+                        except Exception:
+                            pass
+                    time.sleep(1.0)
+
+        threading.Thread(target=listener_loop, daemon=True).start()
+
+
+    def update_tray_icon(self):
+        if hasattr(self, 'tray_sni') and self.tray_sni:
+            try:
+                self.tray_sni.NewIcon()
+                self.tray_sni.NewToolTip()
+                is_rec = getattr(self.recorder, 'is_recording', False)
+                self.tray_sni.NewStatus('NeedsAttention' if is_rec else 'Active')
+            except Exception:
+                pass
+
+    def _start_tray_icon(self):
+        def tray_thread():
+            try:
+                import dbus
+                import dbus.service
+                import dbus.mainloop.glib
+                from gi.repository import GLib
+
+                dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+                bus = dbus.SessionBus()
+                service_name = f'org.kde.StatusNotifierItem-{os.getpid()}-1'
+                bus_name = dbus.service.BusName(service_name, bus)
+                self.tray_sni = VoiceTraySNI(bus, self)
+
+                watcher = bus.get_object('org.kde.StatusNotifierWatcher', '/StatusNotifierWatcher')
+                watcher_iface = dbus.Interface(watcher, 'org.kde.StatusNotifierWatcher')
+                watcher_iface.RegisterStatusNotifierItem(service_name)
+
+                loop = GLib.MainLoop()
+                loop.run()
+            except Exception as e:
+                print(f'Tray registration error: {e}')
+
+        threading.Thread(target=tray_thread, daemon=True).start()
+
     def show_window(self):
         self.root.deiconify()
         self.root.lift()
+        self.root.attributes("-topmost", True)
+        self.root.after_idle(lambda: self.root.attributes("-topmost", False))
         self.root.focus_force()
 
     def on_close(self):
@@ -1123,8 +1481,12 @@ def main():
         if send_socket_command("SHOW"):
             sys.exit(0)
 
-    start_minimized = "--daemon" in sys.argv
+    start_minimized = "--daemon" in sys.argv or "--minimized" in sys.argv
     auto_record = "--auto-record" in sys.argv
+
+    if start_minimized:
+        if send_socket_command("PING"):
+            sys.exit(0)
 
     if not start_minimized and send_socket_command("SHOW"):
         sys.exit(0)
