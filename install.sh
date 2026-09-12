@@ -41,7 +41,7 @@ chmod +x "$APP_DIR/toggle.sh"
 chmod +x "$APP_DIR/setup_shortcut.sh"
 chmod +x "$APP_DIR/enable_autopaste.sh"
 
-# 5. Add user to 'input' group for kernel evdev (Tap Alt listener) and uinput
+# 5. Add user to 'input' group for kernel evdev (Tap Right Alt listener) and uinput
 if ! groups "$USER" 2>/dev/null | grep -q "\binput\b"; then
     echo "👤 Adding $USER to 'input' group for zero-latency Alt key dictation..."
     sudo usermod -aG input "$USER" 2>/dev/null || true
@@ -63,8 +63,8 @@ echo ""
 echo "=========================================================="
 echo "  🎉 Installation Complete!"
 echo "=========================================================="
-echo "• Start dictating anywhere: Tap 'Alt' (single click)"
-echo "• Stop dictating & Paste:   Tap 'Alt' again"
+echo "• Start dictating anywhere: Tap 'Right Alt' (single click)"
+echo "• Stop dictating & Paste:   Tap 'Right Alt' again"
 echo "• Search & Open App:        Press Alt + Space, type 'voice'"
 echo "• Service Status:           systemctl --user status whisper-voice-typing"
 echo "=========================================================="

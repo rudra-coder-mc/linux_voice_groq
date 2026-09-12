@@ -444,7 +444,7 @@ class VoiceTraySNI(dbus.service.Object):
         is_rec = getattr(self.app.recorder, 'is_recording', False)
         icon = 'media-record' if is_rec else 'audio-input-microphone'
         status = 'NeedsAttention' if is_rec else 'Active'
-        tip_text = '🔴 Recording... (Tap Alt to stop)' if is_rec else '🎙️ Whisper Voice (Tap Alt to dictate)'
+        tip_text = '🔴 Recording... (Tap Right Alt to stop)' if is_rec else '🎙️ Whisper Voice (Tap Right Alt to dictate)'
         return {
             'Category': 'ApplicationStatus',
             'Id': 'whisper-voice-typing',
@@ -513,7 +513,7 @@ class FloatingHud:
         self.frame.config(highlightbackground="#f38ba8", bg="#1e1e2e")
         self.icon_label.config(text="🔴", fg="#f38ba8", bg="#1e1e2e")
         self.text_label.config(
-            text=f"Recording... [{time_str}]  (Press Tap Alt to finish)",
+            text=f"Recording... [{time_str}]  (Tap Right Alt to finish)",
             fg="#f38ba8",
             bg="#1e1e2e"
         )
@@ -644,7 +644,7 @@ class VoiceTypingApp:
 
         self.shortcut_lbl = tk.Label(
             header,
-            text="🎙️ Tap Alt (Click to Record)",
+            text="🎙️ Tap Right Alt (Click to Record)",
             font=("Sans", 9, "bold"),
             bg="#45475a",
             fg="#cdd6f4",
@@ -667,7 +667,7 @@ class VoiceTypingApp:
 
         self.record_btn = tk.Button(
             control_bar,
-            text="🔴 Start Recording (Tap Alt)",
+            text="🔴 Start Recording (Right Alt)",
             font=("Sans", 10, "bold"),
             bg="#f38ba8",
             fg="#11111b",
@@ -681,7 +681,7 @@ class VoiceTypingApp:
         self.record_btn.pack(side="left")
 
         key_configured = bool(self.config.get("groq_api_key", "").strip())
-        initial_status = "Ready. Press Tap Alt anywhere to dictate." if key_configured else "⚠️ Please enter your Groq API key in Settings."
+        initial_status = "Ready. Press Right Alt anywhere to dictate." if key_configured else "⚠️ Please enter your Groq API key in Settings."
         initial_fg = "#a6adc8" if key_configured else "#f38ba8"
 
         self.status_label = tk.Label(
@@ -1014,7 +1014,7 @@ class VoiceTypingApp:
         uinput_ok = can_uinput()
         if uinput_ok:
             self.uinput_status_lbl.config(
-                text="✅ Direct Auto-Paste is ACTIVE! (Pressing Tap Alt to stop will directly paste into your open input)",
+                text="✅ Direct Auto-Paste is ACTIVE! (Pressing Right Alt to stop will directly paste into your open input)",
                 fg="#a6e3a1"
             )
             self.btn_enable_autopaste.pack_forget()
@@ -1062,7 +1062,7 @@ class VoiceTypingApp:
     def save_settings(self):
         self._auto_save_settings()
         if self.config.get("groq_api_key"):
-            self.status_label.config(text="Ready. Press Tap Alt anywhere to dictate.", fg="#a6adc8")
+            self.status_label.config(text="Ready. Press Right Alt anywhere to dictate.", fg="#a6adc8")
         messagebox.showinfo("Saved", "Settings saved successfully!")
 
     def test_api_key(self):
@@ -1083,7 +1083,7 @@ class VoiceTypingApp:
                     self.config["groq_api_key"] = key
                     save_config(self.config)
                     def update_success():
-                        self.status_label.config(text="Ready. Press Tap Alt anywhere to dictate.", fg="#a6e3a1")
+                        self.status_label.config(text="Ready. Press Right Alt anywhere to dictate.", fg="#a6e3a1")
                         messagebox.showinfo("API Key Valid", "✅ Groq API Key is valid, connected, and saved successfully!")
                     self.root.after(0, update_success)
                 else:
@@ -1109,12 +1109,12 @@ class VoiceTypingApp:
             self.hud.show_error("Please set your Groq API Key in Settings")
             return
 
-        self.status_label.config(text="Ready. Press Tap Alt anywhere to dictate.", fg="#a6adc8")
+        self.status_label.config(text="Ready. Press Right Alt anywhere to dictate.", fg="#a6adc8")
 
         if self.recorder.start():
             play_sound("start")
             self.record_btn.config(
-                text="⏹️ Stop Recording (Tap Alt)",
+                text="⏹️ Stop Recording (Right Alt)",
                 bg="#fab387"
             )
             self.shortcut_lbl.config(
@@ -1146,11 +1146,11 @@ class VoiceTypingApp:
 
         play_sound("stop")
         self.record_btn.config(
-            text="🔴 Start Recording (Tap Alt)",
+            text="🔴 Start Recording (Right Alt)",
             bg="#f38ba8"
         )
         self.shortcut_lbl.config(
-            text="🎙️ Tap Alt (Click to Record)",
+            text="🎙️ Tap Right Alt (Click to Record)",
             bg="#45475a",
             fg="#cdd6f4"
         )
@@ -1300,9 +1300,9 @@ class VoiceTypingApp:
 
     def _start_keyboard_listener(self):
         """
-        Direct kernel evdev listener for single-click Alt (Left Alt or Right Alt).
-        Allows instantaneous Mac-like single-key dictation toggle with 0ms latency.
-        Does NOT trigger when used in combinations (like Alt+Space for KRunner, Alt+Tab, etc.).
+        Direct kernel evdev listener for single-click Right Alt (AltGr).
+        Allows instantaneous single-key dictation toggle with 0ms latency.
+        Left Alt is strictly excluded so normal system shortcuts (Alt+Tab, Alt+Space, etc.) are unaffected.
         """
         import glob
         import select
@@ -1311,10 +1311,9 @@ class VoiceTypingApp:
         EVENT_FORMAT = 'llHHi'
         EVENT_SIZE = struct.calcsize(EVENT_FORMAT)
         EV_KEY = 1
-        KEY_LEFTALT = 56
         KEY_RIGHTALT = 100
         KEY_RIGHTCTRL = 97
-        ALT_KEYS = {KEY_LEFTALT, KEY_RIGHTALT, KEY_RIGHTCTRL}
+        ALT_KEYS = {KEY_RIGHTALT, KEY_RIGHTCTRL}
 
         def listener_loop():
             last_toggle_time = 0.0
