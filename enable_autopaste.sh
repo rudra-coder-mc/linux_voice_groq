@@ -23,7 +23,7 @@ sudo chmod 660 /dev/uinput 2>/dev/null || true
 echo ""
 echo "========================================================"
 echo "  ✅ SUCCESS! Auto-paste is now permanently enabled."
-echo "  Tapping Alt to stop recording will automatically paste"
+echo "  Tapping Right Ctrl to stop recording will automatically paste"
 echo "  into any focused window (Chrome, Discord, Terminal, etc.)."
 echo "========================================================"
 echo ""

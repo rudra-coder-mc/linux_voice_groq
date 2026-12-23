@@ -445,7 +445,7 @@ class VoiceTraySNI(dbus.service.Object):
         is_rec = getattr(self.app.recorder, 'is_recording', False)
         icon = 'media-record' if is_rec else 'audio-input-microphone'
         status = 'NeedsAttention' if is_rec else 'Active'
-        tip_text = '🔴 Recording... (Tap Right Alt to stop)' if is_rec else '🎙️ Whisper Voice (Tap Right Alt to dictate)'
+        tip_text = '🔴 Recording... (Tap Right Ctrl to stop)' if is_rec else '🎙️ Whisper Voice (Tap Right Ctrl to dictate)'
         return {
             'Category': 'ApplicationStatus',
             'Id': 'whisper-voice-typing',
@@ -464,132 +464,114 @@ class VoiceTraySNI(dbus.service.Object):
         }
 
 class FloatingHud:
-    """Floating borderless pill overlay at the top of the screen (unfocusable)."""
+    """
+    Smooth Dynamic Island–style floating pill overlay powered by GTK 4 +
+    gtk4-layer-shell (Wayland Overlay Layer) with Cairo animations and live
+    microphone waveform reactivity. Never steals keyboard focus.
+    """
     def __init__(self, root, on_click=None):
+        import atexit
         self.root = root
         self.on_click = on_click
-        self.window = tk.Toplevel(root)
-        self.window.withdraw()
-        self.window.overrideredirect(True)
-        self.window.attributes("-topmost", True)
-        
-        # Mark window as notification type so it never steals focus from active app
+        self._proc = None
+        self._lock = threading.Lock()
+        self._script = os.path.join(SCRIPT_DIR, "hud_overlay.py")
+        self._closed = False
+        self._ensure_proc()
+        atexit.register(self.shutdown)
+
+    def _ensure_proc(self):
+        if self._closed or not os.path.isfile(self._script):
+            return None
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                return self._proc
+            try:
+                proc = subprocess.Popen(
+                    [sys.executable, self._script],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    bufsize=1,
+                )
+                self._proc = proc
+                threading.Thread(target=self._read_events, args=(proc,), daemon=True).start()
+                return proc
+            except Exception as exc:
+                print(f"[Whisper HUD] Failed to launch GTK4 overlay: {exc}", flush=True)
+                self._proc = None
+                return None
+
+    def _read_events(self, proc):
         try:
-            self.window.wm_attributes("-type", "notification")
+            for line in proc.stdout:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except Exception:
+                    continue
+                if msg.get("event") == "click" and self.on_click:
+                    self.root.after(0, self.on_click)
         except Exception:
             pass
 
-        self.frame = tk.Frame(self.window, bg="#181825", highlightthickness=2, cursor="hand2")
-        self.frame.pack(fill="both", expand=True)
-
-        self.icon_label = tk.Label(self.frame, text="🎙️", font=("Sans", 14), bg="#181825", fg="#cdd6f4", cursor="hand2")
-        self.icon_label.pack(side="left", padx=(14, 6), pady=8)
-
-        self.text_label = tk.Label(self.frame, text="", font=("Sans", 11, "bold"), bg="#181825", fg="#cdd6f4", cursor="hand2")
-        self.text_label.pack(side="left", padx=(0, 14), pady=8)
-
-        if self.on_click:
-            self.frame.bind("<Button-1>", lambda e: self.on_click())
-            self.icon_label.bind("<Button-1>", lambda e: self.on_click())
-            self.text_label.bind("<Button-1>", lambda e: self.on_click())
-
-        self.hide_timer = None
-        self._center_window(360, 48)
-
-    def _center_window(self, width, height):
-        screen_w = self.window.winfo_screenwidth()
-        x = (screen_w - width) // 2
-        y = 35
-        self.window.geometry(f"{width}x{height}+{x}+{y}")
+    def _send(self, payload):
+        proc = self._ensure_proc()
+        if not proc or not proc.stdin:
+            return False
+        data = json.dumps(payload) + "\n"
+        with self._lock:
+            try:
+                proc.stdin.write(data)
+                proc.stdin.flush()
+                return True
+            except Exception:
+                self._proc = None
+                return False
 
     def show_recording(self, elapsed_sec=0):
-        if self.hide_timer:
-            self.window.after_cancel(self.hide_timer)
-            self.hide_timer = None
-        
-        mins = int(elapsed_sec) // 60
-        secs = int(elapsed_sec) % 60
-        time_str = f"{mins:02d}:{secs:02d}"
-
-        self.frame.config(highlightbackground="#f38ba8", bg="#1e1e2e")
-        self.icon_label.config(text="🔴", fg="#f38ba8", bg="#1e1e2e")
-        self.text_label.config(
-            text=f"Recording... [{time_str}]  (Tap Right Alt to finish)",
-            fg="#f38ba8",
-            bg="#1e1e2e"
-        )
-        self._center_window(450, 48)
-        self.window.deiconify()
-        self.window.lift()
-        self.window.attributes("-topmost", True)
+        self._send({"cmd": "recording", "elapsed": float(elapsed_sec)})
 
     def show_transcribing(self):
-        if self.hide_timer:
-            self.window.after_cancel(self.hide_timer)
-            self.hide_timer = None
-
-        self.frame.config(highlightbackground="#f9e2af", bg="#1e1e2e")
-        self.icon_label.config(text="⚡", fg="#f9e2af", bg="#1e1e2e")
-        self.text_label.config(
-            text="⚡ Compressing & Transcribing...",
-            fg="#f9e2af",
-            bg="#1e1e2e"
-        )
-        self._center_window(430, 48)
-        self.window.deiconify()
-        self.window.lift()
-        self.window.attributes("-topmost", True)
+        self._send({"cmd": "transcribing"})
 
     def show_success(self, snippet, auto_pasted=False):
-        if self.hide_timer:
-            self.window.after_cancel(self.hide_timer)
-            self.hide_timer = None
-
-        preview = (snippet[:36] + "...") if len(snippet) > 36 else snippet
-        if not preview:
-            preview = "(No speech detected)"
-
-        label_prefix = "Pasted: " if auto_pasted else "Copied: "
-        self.frame.config(highlightbackground="#a6e3a1", bg="#181825")
-        self.icon_label.config(text="✅", fg="#a6e3a1", bg="#181825")
-        self.text_label.config(
-            text=f"{label_prefix}\"{preview}\"",
-            fg="#a6e3a1",
-            bg="#181825"
-        )
-        self._center_window(460, 48)
-        self.window.deiconify()
-        self.window.lift()
-        self.window.attributes("-topmost", True)
-        self.window.lift()
-        self.window.attributes("-topmost", True)
-
-        self.hide_timer = self.window.after(3000, self.hide)
+        self._send({
+            "cmd": "success",
+            "text": snippet or "",
+            "auto_pasted": bool(auto_pasted),
+            "duration_ms": 3000,
+        })
 
     def show_error(self, err_msg):
-        if self.hide_timer:
-            self.window.after_cancel(self.hide_timer)
-            self.hide_timer = None
-
-        preview = (err_msg[:45] + "...") if len(err_msg) > 45 else err_msg
-        self.frame.config(highlightbackground="#eba0ac", bg="#181825")
-        self.icon_label.config(text="⚠️", fg="#eba0ac", bg="#181825")
-        self.text_label.config(
-            text=preview,
-            fg="#eba0ac",
-            bg="#181825"
-        )
-        self._center_window(460, 48)
-        self.window.deiconify()
-        self.window.lift()
-        self.window.attributes("-topmost", True)
-        self.window.lift()
-        self.window.attributes("-topmost", True)
-
-        self.hide_timer = self.window.after(4500, self.hide)
+        self._send({
+            "cmd": "error",
+            "text": err_msg or "Error",
+            "duration_ms": 4500,
+        })
 
     def hide(self):
-        self.window.withdraw()
+        self._send({"cmd": "hide"})
+
+    def shutdown(self):
+        self._closed = True
+        with self._lock:
+            proc = self._proc
+            self._proc = None
+        if proc and proc.poll() is None:
+            try:
+                if proc.stdin:
+                    proc.stdin.write('{"cmd":"quit"}\n')
+                    proc.stdin.flush()
+                proc.wait(timeout=0.8)
+            except Exception:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
 
 
 class VoiceTypingApp:
@@ -645,7 +627,7 @@ class VoiceTypingApp:
 
         self.shortcut_lbl = tk.Label(
             header,
-            text="🎙️ Tap Right Alt (Click to Record)",
+            text="🎙️ Tap Right Ctrl (Click to Record)",
             font=("Sans", 9, "bold"),
             bg="#45475a",
             fg="#cdd6f4",
@@ -668,7 +650,7 @@ class VoiceTypingApp:
 
         self.record_btn = tk.Button(
             control_bar,
-            text="🔴 Start Recording (Right Alt)",
+            text="🔴 Start Recording (Right Ctrl)",
             font=("Sans", 10, "bold"),
             bg="#f38ba8",
             fg="#11111b",
@@ -682,7 +664,7 @@ class VoiceTypingApp:
         self.record_btn.pack(side="left")
 
         key_configured = bool(self.config.get("groq_api_key", "").strip())
-        initial_status = "Ready. Press Right Alt anywhere to dictate." if key_configured else "⚠️ Please enter your Groq API key in Settings."
+        initial_status = "Ready. Press Right Ctrl anywhere to dictate." if key_configured else "⚠️ Please enter your Groq API key in Settings."
         initial_fg = "#a6adc8" if key_configured else "#f38ba8"
 
         self.status_label = tk.Label(
@@ -1015,7 +997,7 @@ class VoiceTypingApp:
         uinput_ok = can_uinput()
         if uinput_ok:
             self.uinput_status_lbl.config(
-                text="✅ Direct Auto-Paste is ACTIVE! (Pressing Right Alt to stop will directly paste into your open input)",
+                text="✅ Direct Auto-Paste is ACTIVE! (Pressing Right Ctrl to stop will directly paste into your open input)",
                 fg="#a6e3a1"
             )
             self.btn_enable_autopaste.pack_forget()
@@ -1063,7 +1045,7 @@ class VoiceTypingApp:
     def save_settings(self):
         self._auto_save_settings()
         if self.config.get("groq_api_key"):
-            self.status_label.config(text="Ready. Press Right Alt anywhere to dictate.", fg="#a6adc8")
+            self.status_label.config(text="Ready. Press Right Ctrl anywhere to dictate.", fg="#a6adc8")
         messagebox.showinfo("Saved", "Settings saved successfully!")
 
     def test_api_key(self):
@@ -1083,7 +1065,7 @@ class VoiceTypingApp:
                     self.config["groq_api_key"] = key
                     save_config(self.config)
                     def update_success():
-                        self.status_label.config(text="Ready. Press Right Alt anywhere to dictate.", fg="#a6e3a1")
+                        self.status_label.config(text="Ready. Press Right Ctrl anywhere to dictate.", fg="#a6e3a1")
                         messagebox.showinfo("API Key Valid", "✅ Groq API Key is valid, connected, and saved successfully!")
                     self.root.after(0, update_success)
                 else:
@@ -1109,12 +1091,12 @@ class VoiceTypingApp:
             self.hud.show_error("Please set your Groq API Key in Settings")
             return
 
-        self.status_label.config(text="Ready. Press Right Alt anywhere to dictate.", fg="#a6adc8")
+        self.status_label.config(text="Ready. Press Right Ctrl anywhere to dictate.", fg="#a6adc8")
 
         if self.recorder.start():
             play_sound("start")
             self.record_btn.config(
-                text="⏹️ Stop Recording (Right Alt)",
+                text="⏹️ Stop Recording (Right Ctrl)",
                 bg="#fab387"
             )
             self.shortcut_lbl.config(
@@ -1146,11 +1128,11 @@ class VoiceTypingApp:
 
         play_sound("stop")
         self.record_btn.config(
-            text="🔴 Start Recording (Right Alt)",
+            text="🔴 Start Recording (Right Ctrl)",
             bg="#f38ba8"
         )
         self.shortcut_lbl.config(
-            text="🎙️ Tap Right Alt (Click to Record)",
+            text="🎙️ Tap Right Ctrl (Click to Record)",
             bg="#45475a",
             fg="#cdd6f4"
         )
@@ -1303,9 +1285,10 @@ class VoiceTypingApp:
 
     def _start_keyboard_listener(self):
         """
-        Direct kernel evdev listener for single-click Right Alt (AltGr).
+        Direct kernel evdev listener for single-click Right Ctrl.
         Allows instantaneous single-key dictation toggle with 0ms latency.
-        Left Alt is strictly excluded so normal system shortcuts (Alt+Tab, Alt+Space, etc.) are unaffected.
+        Both Alt keys are excluded so normal shortcuts and menu bars are unaffected,
+        and holding Right Ctrl with another key still works as a normal Ctrl shortcut.
         """
         import glob
         import select
@@ -1314,9 +1297,8 @@ class VoiceTypingApp:
         EVENT_FORMAT = 'llHHi'
         EVENT_SIZE = struct.calcsize(EVENT_FORMAT)
         EV_KEY = 1
-        KEY_RIGHTALT = 100
         KEY_RIGHTCTRL = 97
-        ALT_KEYS = {KEY_RIGHTALT, KEY_RIGHTCTRL}
+        TOGGLE_KEYS = {KEY_RIGHTCTRL}
 
         def listener_loop():
             last_toggle_time = 0.0
@@ -1368,13 +1350,13 @@ class VoiceTypingApp:
                                         sec, usec, ev_type, code, val = struct.unpack_from(EVENT_FORMAT, data, offset)
                                         offset += EVENT_SIZE
                                         if ev_type == EV_KEY:
-                                            if code in ALT_KEYS:
-                                                if val == 1:  # Alt Pressed Down
+                                            if code in TOGGLE_KEYS:
+                                                if val == 1:  # Toggle Key Pressed Down
                                                     active_key = code
                                                     key_down = True
                                                     key_down_time = time.time()
                                                     other_pressed = False
-                                                elif val == 0:  # Alt Released Up
+                                                elif val == 0:  # Toggle Key Released Up
                                                     if key_down and code == active_key:
                                                         key_down = False
                                                         now = time.time()
@@ -1384,7 +1366,7 @@ class VoiceTypingApp:
                                                                 last_toggle_time = now
                                                                 self.root.after(0, self.toggle_recording)
                                             elif key_down and val == 1:
-                                                # Another key pressed while Alt is held (e.g. Alt+Space, Alt+Tab, Alt+F4)
+                                                # Another key pressed while Right Ctrl is held (normal Ctrl shortcut)
                                                 other_pressed = True
                                 except Exception:
                                     need_rescan = True

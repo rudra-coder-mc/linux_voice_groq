@@ -2,7 +2,7 @@
 
 Ultra-fast, native AI voice dictation and voice notepad for Linux (**Fedora / Ubuntu / Arch**; KDE Wayland & X11), powered by **Groq's Whisper Large V3 Turbo** (`whisper-large-v3-turbo`).
 
-Dictate anywhere by simply tapping the **`Right Alt`** key (Left Alt remains completely untouched for system shortcuts). When you stop speaking, your audio is compressed on-the-fly with FFmpeg (8x–10x smaller payload for near-instant upload) and **automatically pasted into your active cursor position** (browser, terminal, editor, Discord, etc.)!
+Dictate anywhere by simply tapping the **`Right Ctrl`** key (both Alt keys remain completely untouched for system shortcuts and menus). When you stop speaking, your audio is compressed on-the-fly with FFmpeg (8x–10x smaller payload for near-instant upload) and **automatically pasted into your active cursor position** (browser, terminal, editor, Discord, etc.)!
 
 ---
 
@@ -10,7 +10,7 @@ Dictate anywhere by simply tapping the **`Right Alt`** key (Left Alt remains com
 
 - ⚡ **Near-Instant Inference**: Transcribes speech in under 300ms using Groq's high-speed LPU inference with `whisper-large-v3-turbo`.
 - 🗜️ **Built-in FFmpeg Audio Compression**: Automatically converts raw WAV audio to speech-optimized 32kbps audio on-the-fly, reducing file size by **8x–10x** (from 1–2 MB down to ~100 KB) in ~150ms. Eliminates network latency and upload delays.
-- ⌨️ **Single-Key Toggle (`Tap Right Alt`)**: Tap `Right Alt` (AltGr) once to start dictation; tap again to stop, transcribe, and paste. Left Alt is strictly excluded so normal system shortcuts (Alt+Tab, Alt+Space, etc.) are never affected.
+- ⌨️ **Single-Key Toggle (`Tap Right Ctrl`)**: Tap `Right Ctrl` once to start dictation; tap again to stop, transcribe, and paste. Both Alt keys are excluded so normal shortcuts and Electron menu bars are never triggered, and holding `Right Ctrl` with another key still works as a normal Ctrl shortcut.
 - 🎯 **Direct Auto-Paste (`Ctrl + V`)**: Simulates native keystrokes via `/dev/uinput` to directly type the transcribed text into whatever window is focused.
 - 📋 **Wayland & X11 Clipboard**: Every transcription is simultaneously copied to your system clipboard (`wl-copy`) for instant manual pasting anytime.
 - 🚀 **Autostart on Boot / Login**: Managed via a persistent systemd user service (`whisper-voice-typing.service`) and XDG Autostart. Automatically starts when you log in and recovers on failure.
@@ -69,7 +69,7 @@ A free Groq Cloud API key provides lightning-fast transcription:
 
 | Action | Shortcut / Trigger |
 | :--- | :--- |
-| **Start / Stop Voice Dictation** | **Tap `Right Alt`** |
+| **Start / Stop Voice Dictation** | **Tap `Right Ctrl`** |
 | **Search & Open App Window** | **`Alt + Space`** → Type `voice` → Press Enter |
 | **Desktop Launcher** | Double-click **`Whisper Voice Typing`** on your Desktop |
 | **System Tray Widget** | Click the microphone icon in your bottom taskbar |
