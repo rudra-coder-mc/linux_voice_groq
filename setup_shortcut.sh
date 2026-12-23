@@ -51,23 +51,9 @@ if command -v kbuildsycoca6 &>/dev/null; then
 fi
 
 # 2. Configure Autostart on Boot / Login (XDG Autostart & Systemd User Service)
-AUTOSTART_DESKTOP="$AUTOSTART_DIR/whisper-voice-typing.desktop"
-cat <<EOF > "$AUTOSTART_DESKTOP"
-[Desktop Entry]
-Type=Application
-Name=Whisper Voice Typing Daemon
-GenericName=Voice to Text Dictation
-Comment=Starts Whisper Voice Dictation background daemon on user login
-Exec=/usr/bin/python3 $APP_DIR/whisper_app.py --daemon
-Icon=audio-input-microphone
-Terminal=false
-Categories=Utility;AudioVideo;
-StartupNotify=false
-X-GNOME-Autostart-enabled=true
-X-KDE-autostart-after=panel
-X-KDE-autostart-phase=2
-EOF
-chmod +x "$AUTOSTART_DESKTOP"
+# systemd is the sole daemon owner. A second XDG autostart launches a duplicate
+# dictation tray item and races for the IPC socket.
+rm -f "$AUTOSTART_DIR/whisper-voice-typing.desktop"
 
 SYSTEMD_SERVICE="$SYSTEMD_USER_DIR/whisper-voice-typing.service"
 cat <<EOF > "$SYSTEMD_SERVICE"

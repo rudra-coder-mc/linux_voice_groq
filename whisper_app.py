@@ -22,6 +22,7 @@ import struct
 import fcntl
 import threading
 import subprocess
+import requests
 import tkinter as tk
 import dbus
 import dbus.service
@@ -168,7 +169,8 @@ class VirtualKeyboard:
             name = b"WhisperVirtualKeyboard\x00"
             name = name.ljust(80, b"\x00")
             dev_struct = struct.pack("80sHHHHi", name, 0x03, 0x01, 0x01, 1, 0)
-            dev_struct = dev_struct.ljust(1024, b"\x00")
+            # struct uinput_user_dev is 80 (name) + 8 (input_id) + 4 (ff_effects_max) + 4*64*4 (abs arrays) = 1116 bytes
+            dev_struct = dev_struct.ljust(1116, b"\x00")
             os.write(self.fd, dev_struct)
             fcntl.ioctl(self.fd, UI_DEV_CREATE)
             self.available = True
@@ -339,7 +341,6 @@ def compress_audio(audio_path):
 
 
 def transcribe_audio_groq(audio_path, api_key, model="whisper-large-v3-turbo", language="", compress=True):
-    import requests
     if not api_key:
         return False, "Error: Groq API Key is not configured. Please open settings and add your API key."
     if not os.path.exists(audio_path):
@@ -1072,7 +1073,6 @@ class VoiceTypingApp:
             return
 
         def _test():
-            import requests
             try:
                 resp = requests.get(
                     "https://api.groq.com/openai/v1/models",
@@ -1172,7 +1172,10 @@ class VoiceTypingApp:
         lang = self.config.get("language", "")
         compress = self.config.get("compress_audio", True)
 
-        success, text = transcribe_audio_groq(audio_file, api_key, model, lang, compress=compress)
+        try:
+            success, text = transcribe_audio_groq(audio_file, api_key, model, lang, compress=compress)
+        except Exception as e:
+            success, text = False, f"Error transcribing audio: {e}"
         self.root.after(0, lambda: self._on_transcription_complete(success, text))
 
     def _on_transcription_complete(self, success, text):
