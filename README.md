@@ -2,7 +2,7 @@
 
 Fast native AI voice dictation and voice notepad for Linux (**Fedora / Ubuntu / Arch**; KDE Wayland & X11), powered by **Groq's Whisper Large V3 Turbo** (`whisper-large-v3-turbo`).
 
-Tap **`Right Ctrl`** anywhere to start speaking, then tap again to stop. Your audio is compressed on-the-fly with FFmpeg, transcribed via Groq, optionally polished by a fast second-pass LLM, copied to the clipboard (`wl-copy` / `xclip`), and automatically pasted at your cursor via `/dev/uinput`.
+Tap **`Right Ctrl`** anywhere to start speaking, then tap again to stop. Your audio is encoded directly to **24 kbps Opus/Ogg** (or MP3 fallback) in real time with FFmpeg while streaming live mic levels to the HUD — eliminating the post-recording conversion step — then transcribed via Groq, optionally polished by a fast second-pass LLM, copied to the clipboard (`wl-copy` / `xclip`), and automatically pasted at your cursor via `/dev/uinput`.
 
 ---
 
@@ -10,7 +10,7 @@ Tap **`Right Ctrl`** anywhere to start speaking, then tap again to stop. Your au
 
 - **Fast Speech-to-Text**: Groq `whisper-large-v3-turbo` with persistent HTTP session reuse.
 - **AI Transcript Polishing**: Optional second pass (`qwen/qwen3.8-27b`, `openai/gpt-oss-120b`, or `openai/gpt-oss-20b`) with `<transcript>` prompt-injection framing and safe raw-transcript fallback.
-- **On-the-Fly FFmpeg Compression**: Converts 16 kHz PCM WAV to 32 kbps MP3 (or 24 kbps Opus fallback), shrinking payloads ~8x–10x.
+- **Live Opus/Ogg Encoding + In-Memory Waveform**: Captures audio in a single `ffmpeg` process — writing upload-ready 24 kbps Opus/Ogg (or 32 kbps MP3 fallback) directly to disk while streaming raw PCM to memory for real-time HUD waveform levels, with zero post-recording conversion delay and no WAV file on disk.
 - **Single-Key Toggle (`Tap Right Ctrl`)**: Filtered kernel `/dev/input` listener (`select.poll()`); holding `Right Ctrl` with another key still works as a normal Ctrl shortcut.
 - **Private Runtime Paths & `0o600` Config**: Sockets and temporary WAV recordings live under `$XDG_RUNTIME_DIR/whisper-voice-typing/` (`0o700`), and `config.json` is written atomically with mode `0o600`.
 - **Direct Auto-Paste & Wayland Clipboard**: Non-blocking background `wl-copy` + `/dev/uinput` `Ctrl+V` simulation.

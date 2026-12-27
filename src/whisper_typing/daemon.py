@@ -65,7 +65,7 @@ class VoiceTypingDaemon:
         self._config_lock = threading.Lock()
         self.config = load_config()
         self.audio_path = get_audio_tmp_path()
-        self.recorder = AudioRecorder(self.audio_path)
+        self.recorder = AudioRecorder(self.audio_path, on_level=self._on_mic_level)
         self.groq = GroqClient()
         self.virtual_keyboard = VirtualKeyboard()
         self.virtual_keyboard.init_device()
@@ -85,7 +85,6 @@ class VoiceTypingDaemon:
             module_name="whisper_typing.ui.hud",
             on_event=lambda msg: _idle(self._on_hud_event, msg),
             lazy=False,
-            extra_env={"WHISPER_AUDIO_PATH": str(self.audio_path)},
         )
         self.dashboard = SubprocessBridge(
             tag="Whisper UI",
@@ -145,6 +144,10 @@ class VoiceTypingDaemon:
         self.ui_state = state
         self.ui_label = label or state.capitalize()
         self.dashboard.send({"cmd": "state", "state": state, "label": self.ui_label})
+
+    def _on_mic_level(self, level: float) -> None:
+        if not self._shutting_down:
+            self.hud.send({"cmd": "level", "value": round(float(level), 3)})
 
     def _on_hud_event(self, msg: dict[str, Any]) -> None:
         if msg.get("event") == "click":
@@ -289,7 +292,7 @@ class VoiceTypingDaemon:
             self.hud.send({"cmd": "error", "text": "Please set your Groq API Key in Settings", "duration_ms": 4500})
             return
 
-        if self.recorder.start():
+        if self.recorder.start(compress=fresh.get("compress_audio", True)):
             play_sound("start", enabled=fresh.get("sound_effects", True))
             self._set_ui_state("recording", "00:00")
             if self.timer_source_id is not None:
@@ -348,6 +351,12 @@ class VoiceTypingDaemon:
             )
         except Exception as exc:
             success, text = False, f"Error transcribing audio: {exc}"
+        finally:
+            if os.path.exists(audio_file):
+                try:
+                    os.remove(audio_file)
+                except OSError:
+                    pass
 
         polished = False
         polish_note = ""

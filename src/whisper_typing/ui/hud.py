@@ -3,14 +3,12 @@
 macOS Dynamic Island–style floating pill HUD for Whisper Voice Typing.
 Uses GTK 4 + gtk4-layer-shell (Wayland Overlay Layer) + Cairo/PangoCairo.
 Reads JSON commands on stdin and emits JSON events on stdout.
-Live audio waveform reads PCM amplitude read-only from the recording WAV tail.
+Live audio waveform receives normalized mic RMS levels directly over stdin.
 Never steals keyboard focus (KeyboardMode.NONE).
 """
 
 import ctypes
 import math
-import os
-import struct
 import sys
 import time
 import traceback
@@ -36,7 +34,6 @@ except (ValueError, ImportError):
 
 from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
 
-from whisper_typing.config import get_audio_tmp_path
 from whisper_typing.ui.hud_common import clamp as _clamp
 from whisper_typing.ui.hud_common import clean_snippet as _clean_snippet
 from whisper_typing.ui.hud_common import ease_in_cubic as _ease_in_cubic
@@ -49,44 +46,12 @@ from whisper_typing.ui.hud_common import make_font_desc as _make_font_desc
 from whisper_typing.ui.hud_common import rounded_rect as _rounded_rect
 from whisper_typing.ui.hud_common import start_json_stdin_reader
 
-AUDIO_TMP_PATH = os.environ.get("WHISPER_AUDIO_PATH") or str(get_audio_tmp_path())
 CANVAS_W = 580
 CANVAS_H = 112
 PILL_H = 48
 BASE_TOP_Y = 20
 MIN_PILL_W = 240
 MAX_PILL_W = 510
-
-
-
-def _sample_wav_level(path=AUDIO_TMP_PATH):
-    """Read-only tail peek of the live 16-bit PCM WAV file for real mic level."""
-    try:
-        if not os.path.exists(path):
-            return 0.0
-        size = os.path.getsize(path)
-        if size <= 100:
-            return 0.0
-        read_bytes = min(1280, size - 44)
-        # Keep 2-byte sample alignment
-        read_bytes = read_bytes - (read_bytes % 2)
-        if read_bytes < 64:
-            return 0.0
-        with open(path, "rb") as f:
-            f.seek(size - read_bytes)
-            data = f.read(read_bytes)
-        n = len(data) // 2
-        if n < 16:
-            return 0.0
-        samples = struct.unpack_from(f"<{n}h", data, 0)
-        sq = 0.0
-        for s in samples:
-            sq += s * s
-        rms = math.sqrt(sq / n) / 32768.0
-        # Soft perceptual curve so quiet speech animates crisply
-        return _clamp((rms / 0.14) ** 0.62)
-    except Exception:
-        return 0.0
 
 
 STATE_COLORS = {
@@ -176,6 +141,8 @@ class DynamicIslandWhisper:
         self.n_bars = 9
         self.bar_levels = [0.08] * self.n_bars
         self.mic_level = 0.0
+        self._raw_mic_level = 0.0
+        self._last_level_time = 0.0
         self.last_mic_sample = 0.0
 
         self.hide_timer_id = None
@@ -288,6 +255,10 @@ class DynamicIslandWhisper:
         self._ensure_ticking()
         self.area.queue_draw()
 
+    def set_mic_level(self, value):
+        self._raw_mic_level = _clamp(float(value))
+        self._last_level_time = time.monotonic()
+
     def show_recording(self, elapsed_sec=0.0):
         self._cancel_hide_timer()
         now = time.monotonic()
@@ -300,6 +271,8 @@ class DynamicIslandWhisper:
         if not already_recording:
             self.state_start = now
             self.record_origin = now - max(0.0, float(elapsed_sec))
+            self._raw_mic_level = 0.0
+            self._last_level_time = 0.0
         else:
             drifted = abs((now - self.record_origin) - float(elapsed_sec))
             if drifted > 1.2:
@@ -370,11 +343,11 @@ class DynamicIslandWhisper:
         self.cur_w = _lerp(self.cur_w, self.target_w, w_rate)
         self.cur_color = _lerp_rgb(self.cur_color, self.target_color, c_rate)
 
-        # Sample real mic amplitude ~25 Hz while recording
+        # Smooth incoming live mic levels (~25 Hz from recorder PCM pipe) while recording
         if self.state == "recording" and not self.closing:
             if now - self.last_mic_sample >= 0.038:
                 self.last_mic_sample = now
-                raw = _sample_wav_level()
+                raw = self._raw_mic_level if (now - self._last_level_time) < 0.25 else 0.0
                 # Fast attack, smooth natural release
                 atk = 0.65 if raw > self.mic_level else 0.28
                 self.mic_level = _lerp(self.mic_level, raw, atk)
@@ -750,6 +723,8 @@ def _start_stdin_reader(hud, app):
         cmd = msg.get("cmd")
         if cmd == "recording":
             GLib.idle_add(hud.show_recording, msg.get("elapsed", 0.0))
+        elif cmd == "level":
+            GLib.idle_add(hud.set_mic_level, msg.get("value", 0.0))
         elif cmd == "transcribing":
             GLib.idle_add(hud.show_transcribing)
         elif cmd == "polishing":
