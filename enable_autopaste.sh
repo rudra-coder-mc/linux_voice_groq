@@ -1,29 +1,18 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
-echo "========================================================"
-echo "  Enabling Auto-Paste for Whisper Voice Dictation"
-echo "========================================================"
-echo ""
-echo "On Linux (Wayland), simulating keyboard shortcuts (Ctrl+V)"
-echo "into active applications requires access to /dev/uinput."
-echo ""
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Ensure user is in the 'input' group
+echo "=== Enabling Auto-Paste for Whisper Voice Dictation ==="
+echo "Configuring /dev/uinput permissions via udev rule for Ctrl+V auto-paste."
+
 if ! groups "$USER" 2>/dev/null | grep -q "\binput\b"; then
     echo "Adding $USER to 'input' group..."
-    sudo usermod -aG input "$USER" 2>/dev/null || true
+    sudo usermod -aG input "$USER"
 fi
 
-# Install uinput udev rule
-echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/99-uinput.rules >/dev/null
+sudo install -m 0644 "$APP_DIR/packaging/udev/99-uinput.rules" /etc/udev/rules.d/99-uinput.rules
+sudo udevadm control --reload-rules
 sudo udevadm trigger /dev/uinput 2>/dev/null || true
-sudo chmod 660 /dev/uinput 2>/dev/null || true
 
-echo ""
-echo "========================================================"
-echo "  ✅ SUCCESS! Auto-paste is now permanently enabled."
-echo "  Tapping Right Ctrl to stop recording will automatically paste"
-echo "  into any focused window (Chrome, Discord, Terminal, etc.)."
-echo "========================================================"
-echo ""
+echo "✅ Auto-paste rule installed. Log out and back in if you were just added to the 'input' group."

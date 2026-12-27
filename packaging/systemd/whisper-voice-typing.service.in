@@ -1,0 +1,15 @@
+[Unit]
+Description=Whisper Voice Typing Daemon (Groq Turbo)
+After=graphical-session.target pipewire.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+Environment=PYTHONPATH=@APP_DIR@/src
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m whisper_typing --daemon
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

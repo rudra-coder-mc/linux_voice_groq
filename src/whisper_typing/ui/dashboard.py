@@ -9,524 +9,28 @@ distinguished by a violet + coral-rose Speech-to-Text palette.
 Communicates with whisper_app.py using line-delimited JSON on stdin/stdout.
 """
 
-import json
-import os
 import sys
-import threading
 import traceback
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
+from pathlib import Path
+
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
+from whisper_typing.models import (
+    POLISH_MODELS,
+    WHISPER_MODELS,
+)
+from whisper_typing.models import POLISH_STYLE_OPTIONS as POLISH_STYLES
+from whisper_typing.ui.hud_common import emit_event as _emit
+from whisper_typing.ui.hud_common import start_json_stdin_reader
 
-APP_CSS = """
-window,
-window.background,
-.stt-root {
-    background-color: #0b0e15;
-    background-image:
-        radial-gradient(circle at 12% 0%, rgba(168, 85, 247, 0.095), transparent 44%),
-        radial-gradient(circle at 88% 8%, rgba(244, 63, 94, 0.06), transparent 40%),
-        linear-gradient(180deg, #0e111a 0%, #0a0c12 100%);
-    color: #edf1f8;
-    font-family: "Adwaita Sans", "Cantarell", "Noto Sans", sans-serif;
-}
+CSS_PATH = Path(__file__).resolve().parent / "style.css"
 
-headerbar.stt-header {
-    background-color: transparent;
-    background-image: none;
-    border: none;
-    box-shadow: none;
-    min-height: 54px;
-    padding: 4px 10px 0px 10px;
-}
 
-.stt-brand-icon {
-    min-width: 30px;
-    min-height: 30px;
-    border-radius: 10px;
-    background-image: linear-gradient(135deg, rgba(168, 85, 247, 0.30), rgba(244, 63, 94, 0.28));
-    border: 1px solid rgba(192, 132, 252, 0.42);
-    color: #e9d5ff;
-}
-
-.stt-title {
-    font-size: 16px;
-    font-weight: 700;
-    color: #f3f6fc;
-    letter-spacing: -0.2px;
-}
-
-.stt-subtitle {
-    font-size: 11px;
-    font-weight: 500;
-    color: #888ea3;
-}
-
-.stt-status-pill {
-    padding: 4px 11px;
-    border-radius: 999px;
-    font-size: 11.5px;
-    font-weight: 600;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    background-color: rgba(255, 255, 255, 0.05);
-    color: #9ba4b8;
-    transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
-}
-
-.stt-status-dot {
-    min-width: 7px;
-    min-height: 7px;
-    border-radius: 999px;
-    background-color: #6b748a;
-}
-
-.stt-status-recording {
-    background-color: rgba(244, 63, 94, 0.16);
-    border-color: rgba(244, 63, 94, 0.45);
-    color: #fda4af;
-}
-.stt-status-recording .stt-status-dot {
-    background-color: #f43f5e;
-    box-shadow: 0 0 8px rgba(244, 63, 94, 0.85);
-}
-
-.stt-status-transcribing {
-    background-color: rgba(255, 199, 64, 0.13);
-    border-color: rgba(255, 199, 64, 0.36);
-    color: #ffd36b;
-}
-.stt-status-transcribing .stt-status-dot {
-    background-color: #ffc740;
-    box-shadow: 0 0 8px rgba(255, 199, 64, 0.75);
-}
-
-.stt-status-polishing {
-    background-color: rgba(168, 85, 247, 0.16);
-    border-color: rgba(192, 132, 252, 0.42);
-    color: #d8b4fe;
-}
-.stt-status-polishing .stt-status-dot {
-    background-color: #a855f7;
-    box-shadow: 0 0 8px rgba(168, 85, 247, 0.85);
-}
-
-.stt-status-success {
-    background-color: rgba(71, 230, 158, 0.13);
-    border-color: rgba(71, 230, 158, 0.35);
-    color: #6af0b2;
-}
-.stt-status-success .stt-status-dot {
-    background-color: #47e69e;
-    box-shadow: 0 0 8px rgba(71, 230, 158, 0.75);
-}
-
-.stt-status-error {
-    background-color: rgba(255, 105, 97, 0.14);
-    border-color: rgba(255, 105, 97, 0.40);
-    color: #ff9a94;
-}
-.stt-status-error .stt-status-dot {
-    background-color: #ff6961;
-    box-shadow: 0 0 8px rgba(255, 105, 97, 0.75);
-}
-
-.stt-tab-strip {
-    background-color: rgba(255, 255, 255, 0.045);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    border-radius: 999px;
-    padding: 3px;
-}
-
-button.stt-tab-btn {
-    background-color: transparent;
-    background-image: none;
-    color: #8f98b0;
-    border: none;
-    border-radius: 999px;
-    padding: 5px 14px;
-    font-size: 12px;
-    font-weight: 600;
-    box-shadow: none;
-    transition: background-color 150ms ease, color 150ms ease;
-}
-
-button.stt-tab-btn:hover {
-    color: #e6eaf5;
-    background-color: rgba(255, 255, 255, 0.06);
-}
-
-button.stt-tab-btn.active {
-    background-image: linear-gradient(135deg, rgba(168, 85, 247, 0.30), rgba(244, 63, 94, 0.24));
-    border: 1px solid rgba(192, 132, 252, 0.36);
-    color: #f6f2ff;
-}
-
-.stt-keycap {
-    padding: 4px 10px;
-    border-radius: 8px;
-    font-size: 11px;
-    font-weight: 600;
-    color: #b7c0d4;
-    background-color: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.11);
-    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset;
-}
-
-.stt-card {
-    background-color: rgba(18, 22, 33, 0.92);
-    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.032) 0%, rgba(255, 255, 255, 0.0) 28%);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 18px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.34);
-}
-
-.stt-card-solid {
-    background-color: #121621;
-    background-image: none;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 18px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.34);
-}
-
-.stt-dock {
-    background-color: rgba(16, 20, 30, 0.96);
-    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.0) 60%);
-    border: 1px solid rgba(168, 85, 247, 0.22);
-    border-radius: 999px;
-    padding: 8px 12px;
-    box-shadow:
-        0 10px 28px rgba(0, 0, 0, 0.45),
-        0 0 24px rgba(168, 85, 247, 0.07);
-}
-
-.stt-section-label {
-    font-size: 10.5px;
-    font-weight: 700;
-    letter-spacing: 0.9px;
-    color: #8489a3;
-}
-
-.stt-meta-label {
-    font-size: 11px;
-    font-weight: 500;
-    color: #7d879e;
-}
-
-.stt-setting-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: #e9edf7;
-}
-
-.stt-setting-sub {
-    font-size: 11px;
-    color: #7c859b;
-}
-
-.stt-divider {
-    background-color: rgba(255, 255, 255, 0.07);
-    min-height: 1px;
-    border: none;
-}
-
-.stt-vdivider {
-    background-color: rgba(255, 255, 255, 0.10);
-    min-width: 1px;
-    min-height: 22px;
-    border: none;
-}
-
-.stt-editor-scroll,
-.stt-editor-scroll viewport {
-    background-color: #121621;
-    background-image: none;
-}
-
-.stt-page-scroll,
-.stt-page-scroll viewport {
-    background-color: transparent;
-    background-image: none;
-}
-
-textview.stt-editor {
-    background-color: #121621;
-    background-image: none;
-    color: #e8edf8;
-    font-size: 14px;
-    caret-color: #c084fc;
-}
-
-textview.stt-editor text {
-    background-color: #121621;
-    color: #e8edf8;
-}
-
-textview.stt-editor text selection {
-    background-color: rgba(168, 85, 247, 0.32);
-    color: #ffffff;
-}
-
-/* Inputs */
-entry.stt-entry,
-passwordentry.stt-entry {
-    background-color: rgba(255, 255, 255, 0.05);
-    background-image: none;
-    border: 1px solid rgba(255, 255, 255, 0.11);
-    border-radius: 12px;
-    padding: 7px 12px;
-    color: #edf2fb;
-    font-size: 12.5px;
-    caret-color: #c084fc;
-    box-shadow: none;
-}
-
-entry.stt-entry:focus-within,
-passwordentry.stt-entry:focus-within {
-    border-color: rgba(192, 132, 252, 0.55);
-    box-shadow: 0 0 0 3px rgba(168, 85, 247, 0.14);
-}
-
-/* Buttons */
-button.stt-btn-primary {
-    background-image: linear-gradient(135deg, #a855f7 0%, #f43f5e 100%);
-    background-color: #a855f7;
-    color: #ffffff;
-    border: none;
-    border-radius: 999px;
-    padding: 8px 17px;
-    font-size: 12.5px;
-    font-weight: 700;
-    box-shadow: 0 4px 16px rgba(168, 85, 247, 0.30);
-    transition: opacity 150ms ease, box-shadow 150ms ease;
-}
-
-button.stt-btn-primary:hover {
-    background-image: linear-gradient(135deg, #b870f9 0%, #fb5673 100%);
-    box-shadow: 0 6px 20px rgba(244, 63, 94, 0.34);
-}
-
-button.stt-btn-recording {
-    background-image: linear-gradient(135deg, #ff5147 0%, #dc2626 100%);
-    box-shadow: 0 4px 18px rgba(244, 63, 94, 0.45);
-}
-
-button.stt-btn-soft {
-    background-color: rgba(255, 255, 255, 0.065);
-    background-image: none;
-    color: #e4eaf5;
-    border: 1px solid rgba(255, 255, 255, 0.11);
-    border-radius: 999px;
-    padding: 7px 14px;
-    font-size: 12px;
-    font-weight: 600;
-    box-shadow: none;
-    transition: background-color 150ms ease, border-color 150ms ease;
-}
-
-button.stt-btn-soft:hover {
-    background-color: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.20);
-}
-
-button.stt-btn-ghost {
-    background-color: transparent;
-    background-image: none;
-    color: #8a94ab;
-    border: none;
-    border-radius: 999px;
-    padding: 4px 10px;
-    font-size: 11px;
-    font-weight: 600;
-    box-shadow: none;
-    transition: background-color 150ms ease, color 150ms ease;
-}
-
-button.stt-btn-ghost:hover {
-    background-color: rgba(255, 255, 255, 0.07);
-    color: #eef2fa;
-}
-
-button.stt-circle-btn {
-    min-width: 34px;
-    min-height: 34px;
-    padding: 0px;
-    border-radius: 999px;
-    background-color: rgba(255, 255, 255, 0.065);
-    background-image: none;
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    color: #e9eef8;
-    box-shadow: none;
-    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
-}
-
-button.stt-circle-btn:hover {
-    background-color: rgba(168, 85, 247, 0.16);
-    border-color: rgba(192, 132, 252, 0.36);
-}
-
-/* DropDown */
-dropdown.stt-dropdown > button {
-    background-color: rgba(255, 255, 255, 0.055);
-    background-image: none;
-    border: 1px solid rgba(255, 255, 255, 0.11);
-    border-radius: 12px;
-    padding: 7px 12px;
-    color: #edf2fb;
-    font-size: 12.5px;
-    font-weight: 500;
-    box-shadow: none;
-}
-
-dropdown.stt-dropdown > button:hover {
-    background-color: rgba(255, 255, 255, 0.095);
-    border-color: rgba(192, 132, 252, 0.38);
-}
-
-/* Native Switches */
-switch.stt-switch {
-    background-color: rgba(255, 255, 255, 0.12);
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    border-radius: 999px;
-    min-width: 40px;
-    min-height: 22px;
-    padding: 0px;
-}
-
-switch.stt-switch:checked {
-    background-image: linear-gradient(135deg, #a855f7 0%, #f43f5e 100%);
-    border-color: rgba(192, 132, 252, 0.45);
-}
-
-switch.stt-switch slider {
-    min-width: 18px;
-    min-height: 18px;
-    border-radius: 999px;
-    background-color: #f5f8fd;
-    background-image: none;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-    margin: 1px;
-}
-
-/* History List */
-listbox.stt-history {
-    background-color: transparent;
-}
-
-listbox.stt-history row {
-    background-color: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.045);
-    border-radius: 11px;
-    padding: 8px 10px;
-    margin-bottom: 6px;
-    transition: background-color 140ms ease, border-color 140ms ease;
-}
-
-listbox.stt-history row:hover {
-    background-color: rgba(168, 85, 247, 0.11);
-    border-color: rgba(192, 132, 252, 0.28);
-}
-
-listbox.stt-history row:selected {
-    background-color: rgba(168, 85, 247, 0.18);
-    border-color: rgba(192, 132, 252, 0.42);
-}
-
-.stt-hist-time {
-    font-size: 10px;
-    font-weight: 700;
-    color: #d8b4fe;
-    background-color: rgba(168, 85, 247, 0.16);
-    border-radius: 6px;
-    padding: 1px 6px;
-}
-
-.stt-hist-badge {
-    font-size: 9.5px;
-    font-weight: 700;
-    color: #fda4af;
-    background-color: rgba(244, 63, 94, 0.14);
-    border-radius: 6px;
-    padding: 1px 5px;
-}
-
-.stt-hist-preview {
-    font-size: 12px;
-    color: #cfd7e8;
-}
-
-.stt-badge-ok {
-    padding: 3px 10px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 700;
-    color: #63ebb0;
-    background-color: rgba(71, 230, 158, 0.13);
-    border: 1px solid rgba(71, 230, 158, 0.32);
-}
-
-.stt-badge-warn {
-    padding: 3px 10px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 700;
-    color: #ffd06b;
-    background-color: rgba(255, 199, 64, 0.14);
-    border: 1px solid rgba(255, 199, 64, 0.34);
-}
-
-.stt-badge-err {
-    padding: 3px 10px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 700;
-    color: #ff9a94;
-    background-color: rgba(255, 105, 97, 0.14);
-    border: 1px solid rgba(255, 105, 97, 0.34);
-}
-
-scrollbar slider {
-    background-color: rgba(255, 255, 255, 0.16);
-    border-radius: 999px;
-    min-width: 5px;
-    min-height: 28px;
-}
-
-scrollbar slider:hover {
-    background-color: rgba(192, 132, 252, 0.48);
-}
-"""
-
-WHISPER_MODELS = [
-    "whisper-large-v3-turbo",
-    "whisper-large-v3",
-    "distil-whisper-large-v3-en",
-]
-
-POLISH_MODELS = [
-    "qwen/qwen3.8-27b",
-    "openai/gpt-oss-120b",
-    "openai/gpt-oss-20b",
-]
-
-POLISH_STYLES = [
-    ("clean", "Smart Clean (fix fillers & corrections)"),
-    ("format", "Format & Lists (structured output)"),
-    ("rewrite", "Polish & Improve (smoother phrasing)"),
-]
-
-
-def _emit(event_name, **extra):
-    payload = {"event": event_name}
-    payload.update(extra)
-    try:
-        sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
-    except Exception:
-        pass
 
 
 def _make_card(padding_h=16, padding_v=14, solid=False, spacing=10):
@@ -580,7 +84,7 @@ class WhisperDashboard:
         style_mgr.set_color_scheme(Adw.ColorScheme.FORCE_DARK)
 
         css = Gtk.CssProvider()
-        css.load_from_data(APP_CSS.encode("utf-8"))
+        css.load_from_path(str(CSS_PATH))
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(),
             css,
@@ -1466,50 +970,38 @@ class WhisperDashboard:
 
 
 def _start_stdin_reader(dash, app):
-    def reader():
-        try:
-            for line in sys.stdin:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    msg = json.loads(line)
-                except Exception:
-                    continue
-                cmd = msg.get("cmd")
-                if cmd == "init":
-                    GLib.idle_add(dash.apply_init, msg)
-                elif cmd == "show":
-                    GLib.idle_add(dash.show_window, msg.get("page"))
-                elif cmd == "hide":
-                    GLib.idle_add(dash.hide_window)
-                elif cmd == "config":
-                    GLib.idle_add(dash.apply_config, msg.get("config") or {})
-                elif cmd == "state":
-                    GLib.idle_add(dash.apply_state, msg.get("state") or "ready", msg.get("label") or "")
-                elif cmd == "set_text":
-                    GLib.idle_add(dash.apply_text, msg.get("text") or "")
-                elif cmd == "prepend_note":
-                    GLib.idle_add(dash.prepend_note, msg.get("note") or "")
-                elif cmd == "append_note":
-                    GLib.idle_add(dash.append_note, msg.get("note") or "")
-                elif cmd == "history":
-                    GLib.idle_add(dash.apply_history, msg.get("items") or [])
-                elif cmd == "uinput_status":
-                    GLib.idle_add(dash.apply_uinput_status, bool(msg.get("ok", False)))
-                elif cmd == "api_test_result":
-                    GLib.idle_add(dash.apply_api_test_result, bool(msg.get("ok", False)), msg.get("message") or "")
-                elif cmd == "toast":
-                    GLib.idle_add(dash.show_toast, msg.get("message") or "")
-                elif cmd == "quit":
-                    GLib.idle_add(app.quit)
-                    return
-        except Exception:
-            pass
-        GLib.idle_add(app.quit)
+    def on_message(msg):
+        cmd = msg.get("cmd")
+        if cmd == "init":
+            GLib.idle_add(dash.apply_init, msg)
+        elif cmd == "show":
+            GLib.idle_add(dash.show_window, msg.get("page"))
+        elif cmd == "hide":
+            GLib.idle_add(dash.hide_window)
+        elif cmd == "config":
+            GLib.idle_add(dash.apply_config, msg.get("config") or {})
+        elif cmd == "state":
+            GLib.idle_add(dash.apply_state, msg.get("state") or "ready", msg.get("label") or "")
+        elif cmd == "set_text":
+            GLib.idle_add(dash.apply_text, msg.get("text") or "")
+        elif cmd == "prepend_note":
+            GLib.idle_add(dash.prepend_note, msg.get("note") or "")
+        elif cmd == "append_note":
+            GLib.idle_add(dash.append_note, msg.get("note") or "")
+        elif cmd == "history":
+            GLib.idle_add(dash.apply_history, msg.get("items") or [])
+        elif cmd == "uinput_status":
+            GLib.idle_add(dash.apply_uinput_status, bool(msg.get("ok", False)))
+        elif cmd == "api_test_result":
+            GLib.idle_add(dash.apply_api_test_result, bool(msg.get("ok", False)), msg.get("message") or "")
+        elif cmd == "toast":
+            GLib.idle_add(dash.show_toast, msg.get("message") or "")
+        elif cmd == "quit":
+            GLib.idle_add(app.quit)
+            return True
+        return False
 
-    threading.Thread(target=reader, daemon=True).start()
-
+    start_json_stdin_reader(on_message, app.quit)
 
 def main():
     demo = "--demo" in sys.argv

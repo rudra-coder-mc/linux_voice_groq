@@ -1,30 +1,26 @@
-# 🎙️ Whisper Voice-to-Text & Notepad for Linux (Groq Turbo)
+# Whisper Voice-to-Text & Notepad for Linux (Groq Turbo)
 
-Ultra-fast, native AI voice dictation and voice notepad for Linux (**Fedora / Ubuntu / Arch**; KDE Wayland & X11), powered by **Groq's Whisper Large V3 Turbo** (`whisper-large-v3-turbo`).
+Fast native AI voice dictation and voice notepad for Linux (**Fedora / Ubuntu / Arch**; KDE Wayland & X11), powered by **Groq's Whisper Large V3 Turbo** (`whisper-large-v3-turbo`).
 
-Dictate anywhere by simply tapping the **`Right Ctrl`** key (both Alt keys remain completely untouched for system shortcuts and menus). When you stop speaking, your audio is compressed on-the-fly with FFmpeg (8x–10x smaller payload for near-instant upload) and **automatically pasted into your active cursor position** (browser, terminal, editor, Discord, etc.)!
-
----
-
-## ✨ Key Features
-
-- ⚡ **Near-Instant Inference**: Transcribes speech in under 300ms using Groq's high-speed LPU inference with `whisper-large-v3-turbo`.
-- ✨ **AI Transcript Polishing (Wispr Flow Style)**: Optionally runs a fast second pass on Groq (`qwen/qwen3.8-27b` by default, or `openai/gpt-oss-120b` / `openai/gpt-oss-20b`) to remove filler words, resolve self-corrections ("sorry, not 3, make it 4"), fix homophones using custom terms, and format spoken lists cleanly—falling back safely to the raw Whisper transcript if the request fails.
-- 🗜️ **Built-in FFmpeg Audio Compression**: Automatically converts raw WAV audio to speech-optimized 32kbps audio on-the-fly, reducing file size by **8x–10x** (from 1–2 MB down to ~100 KB) in ~150ms. Eliminates network latency and upload delays.
-- ⌨️ **Single-Key Toggle (`Tap Right Ctrl`)**: Tap `Right Ctrl` once to start dictation; tap again to stop, transcribe, and paste. Both Alt keys are excluded so normal shortcuts and Electron menu bars are never triggered, and holding `Right Ctrl` with another key still works as a normal Ctrl shortcut.
-- 🎯 **Direct Auto-Paste (`Ctrl + V`)**: Simulates native keystrokes via `/dev/uinput` to directly type the transcribed text into whatever window is focused.
-- 📋 **Wayland & X11 Clipboard**: Every transcription is simultaneously copied to your system clipboard (`wl-copy`) for instant manual pasting anytime.
-- 🚀 **Autostart on Boot / Login**: Managed via a persistent systemd user service (`whisper-voice-typing.service`) and XDG Autostart. Automatically starts when you log in and recovers on failure.
-- 🔍 **KRunner (`Alt + Space`) Search Integration**: Packaged with FreeDesktop application metadata and indexed under keywords: `voice`, `speech`, `dictation`, `whisper`, `notes`, `typing`. Just press `Alt + Space`, type `voice`, and hit Enter to open the app.
-- 🎙️ **KDE Panel / System Tray Widget**: Native StatusNotifierItem in your bottom system tray showing active recording state, quick dictation toggle, and menu options.
-- 💊 **Floating Modern HUD**: Non-intrusive, unfocusable status pill at the top of your screen showing recording timer, compression status, and previews.
-- 📝 **Integrated Voice Notepad**: Built-in notepad with dark mode that keeps a chronological history of your dictations, saved to `~/Desktop/Voice_Notes.txt`.
+Tap **`Right Ctrl`** anywhere to start speaking, then tap again to stop. Your audio is compressed on-the-fly with FFmpeg, transcribed via Groq, optionally polished by a fast second-pass LLM, copied to the clipboard (`wl-copy` / `xclip`), and automatically pasted at your cursor via `/dev/uinput`.
 
 ---
 
-## 🚀 One-Line Installation (Fresh PC or Reinstall)
+## Key Features
 
-To set up this entire voice pipeline on a fresh Linux PC or new OS installation:
+- **Fast Speech-to-Text**: Groq `whisper-large-v3-turbo` with persistent HTTP session reuse.
+- **AI Transcript Polishing**: Optional second pass (`qwen/qwen3.8-27b`, `openai/gpt-oss-120b`, or `openai/gpt-oss-20b`) with `<transcript>` prompt-injection framing and safe raw-transcript fallback.
+- **On-the-Fly FFmpeg Compression**: Converts 16 kHz PCM WAV to 32 kbps MP3 (or 24 kbps Opus fallback), shrinking payloads ~8x–10x.
+- **Single-Key Toggle (`Tap Right Ctrl`)**: Filtered kernel `/dev/input` listener (`select.poll()`); holding `Right Ctrl` with another key still works as a normal Ctrl shortcut.
+- **Private Runtime Paths & `0o600` Config**: Sockets and temporary WAV recordings live under `$XDG_RUNTIME_DIR/whisper-voice-typing/` (`0o700`), and `config.json` is written atomically with mode `0o600`.
+- **Direct Auto-Paste & Wayland Clipboard**: Non-blocking background `wl-copy` + `/dev/uinput` `Ctrl+V` simulation.
+- **Floating Dynamic Island HUD**: GTK 4 + `gtk4-layer-shell` + Cairo pill with live waveform sampling.
+- **Native Wayland Dashboard (GTK 4 + Libadwaita)**: Voice notepad (newest first), recent history cards, and Settings view.
+- **Single-Owner Autostart**: Managed by `whisper-voice-typing.service` (`systemd --user`, `graphical-session.target`) with clean `SIGTERM` shutdown.
+
+---
+
+## Installation
 
 ```bash
 git clone https://github.com/rudra-coder-mc/linux_voice_groq.git
@@ -32,88 +28,75 @@ cd linux_voice_groq
 ./install.sh
 ```
 
-### System Package Prerequisites
+> `./install.sh` checks/installs `ffmpeg`, `wl-clipboard`, `libpulse`/`pulseaudio-utils`, `libnotify`, `requests`, `dbus-python`, PyGObject, PyCairo, GTK 4, Libadwaita, and `gtk4-layer-shell` on Fedora, Ubuntu/Debian, and Arch.
 
-The installer will verify dependencies automatically. If needed, you can install them manually:
+## Groq API Key Setup
 
-- **Fedora**:
-  ```bash
-  sudo dnf install -y ffmpeg wl-clipboard pulseaudio-utils libnotify python3-tkinter python3-requests
-  ```
-- **Ubuntu / Debian**:
-  ```bash
-  sudo apt install -y ffmpeg wl-clipboard pulseaudio-utils libnotify-bin python3-tk python3-requests python3-dbus
-  ```
-- **Arch Linux**:
-  ```bash
-  sudo pacman -S --needed ffmpeg wl-clipboard libpulse libnotify tk python-requests python-dbus
-  ```
+1. Create a free API key at [console.groq.com/keys](https://console.groq.com/keys).
+2. Either paste it into **Settings** in the app, export `GROQ_API_KEY`, or store it in `~/Documents/groq api_key`.
 
----
+## Usage & CLI
 
-## 🔑 Groq API Key Setup
-
-A free Groq Cloud API key provides lightning-fast transcription:
-
-1. Get a free API key at [console.groq.com/keys](https://console.groq.com/keys).
-2. Configure it in any of the following ways:
-   - **In the GUI (Easiest)**: Press `Alt + Space`, type `voice`, click **⚙️ Settings**, paste your key, and click **🔍 Test Key**.
-   - **Via Text File**: Save your key in `~/Documents/groq api_key`.
-   - **Via Environment Variable**:
-     ```bash
-     export GROQ_API_KEY="gsk_..."
-     ```
-
----
-
-## 🛠️ How to Use
-
-| Action | Shortcut / Trigger |
+| Action | Shortcut / Command |
 | :--- | :--- |
-| **Start / Stop Voice Dictation** | **Tap `Right Ctrl`** |
-| **Search & Open App Window** | **`Alt + Space`** → Type `voice` → Press Enter |
-| **Desktop Launcher** | Double-click **`Whisper Voice Typing`** on your Desktop |
-| **System Tray Widget** | Click the microphone icon in your bottom taskbar |
-| **Command Line Toggle** | `/home/for-coding/Desktop/whisper-voice-typing/toggle.sh` |
+| **Start / stop dictation** | Tap **`Right Ctrl`** |
+| **CLI toggle script** | `./toggle.sh` |
+| **Open notepad / settings** | **`Alt + Space`** → `voice` → Enter, or `PYTHONPATH=src python3 -m whisper_typing --show` |
+| **Check daemon status** | `PYTHONPATH=src python3 -m whisper_typing --status` |
 
----
-
-## ⚙️ Service Management
-
-The app runs as a lightweight, background daemon managed by systemd:
+## Service Management
 
 ```bash
-# Check service status & live compression logs
 systemctl --user status whisper-voice-typing.service
-
-# View live dictation and upload logs
 journalctl --user -u whisper-voice-typing.service -f
-
-# Restart the background service
 systemctl --user restart whisper-voice-typing.service
-
-# Stop or disable
-systemctl --user stop whisper-voice-typing.service
 ```
 
----
+## Development & Tests
 
-## 📁 Repository Structure
-
-```
-linux_voice_groq/
-├── whisper_app.py        # Core application, HUD, FFmpeg audio compression, evdev listener, and GUI
-├── toggle.sh             # Fast IPC trigger (<2ms UNIX socket client)
-├── setup_shortcut.sh     # Registers systemd autostart, KRunner app entry, and desktop icons
-├── enable_autopaste.sh   # 1-time udev rule configuration for /dev/uinput direct auto-paste
-├── install.sh            # Automated 1-command installer for fresh machines
-├── publish_to_github.sh  # GitHub repository sync script
-├── requirements.txt      # Python dependencies
-└── README.md             # Complete documentation and setup guide
+```bash
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+python3 -m compileall -q src tests
 ```
 
----
+## Project Structure
 
-## 📜 License
+```text
+whisper-voice-typing/
+├── pyproject.toml
+├── LICENSE
+├── install.sh
+├── setup_shortcut.sh
+├── toggle.sh
+├── enable_autopaste.sh
+├── packaging/
+│   ├── desktop/            # .desktop entry templates
+│   ├── systemd/            # systemd user service template
+│   └── udev/99-uinput.rules
+├── src/whisper_typing/
+│   ├── cli.py              # argparse CLI client & launcher
+│   ├── daemon.py           # GLib daemon orchestrator (SIGTERM-safe)
+│   ├── recorder.py         # ffmpeg recorder & MP3/Opus compression
+│   ├── groq_client.py      # Session-backed Whisper & LLM polish client
+│   ├── uinput.py           # lazy /dev/uinput virtual keyboard
+│   ├── notes.py            # timestamped note parsing & newest-first view
+│   ├── models.py           # single source of truth for models & styles
+│   ├── config.py           # XDG paths, 0o600 atomic JSON config & validation
+│   ├── clipboard.py        # wl-copy (non-blocking) / xclip / sound / notify
+│   ├── ipc.py              # framed UNIX socket server/client (0o600)
+│   ├── subprocess_bridge.py# unified JSON-lines helper process manager
+│   ├── evdev_listener.py   # filtered *kbd* Right Ctrl listener (select.poll)
+│   ├── tray.py             # main-loop-safe StatusNotifierItem tray icon
+│   ├── logging_setup.py    # rotating diagnostic logger & exception hooks
+│   ├── assets/icons/       # custom tray/app SVG icons
+│   └── ui/
+│       ├── hud_common.py   # shared easing, Cairo, font & stdin JSON helpers
+│       ├── hud.py          # GTK4 LayerShell Dynamic Island overlay
+│       ├── dashboard.py    # GTK4 + Libadwaita notepad & settings UI
+│       └── style.css       # extracted GTK stylesheet
+└── tests/                  # stdlib unittest suite (also pytest-compatible)
+```
 
-MIT License. Designed for personal productivity and seamless Linux voice workflows.
+## License
+
+MIT License — see [LICENSE](LICENSE).

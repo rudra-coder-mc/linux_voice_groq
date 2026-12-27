@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Voice Typing & Dictation (Whisper AI)
+Exec=env PYTHONPATH=@APP_DIR@/src /usr/bin/python3 -m whisper_typing --show
+Icon=whisper-voice-typing
+StartupWMClass=io.github.whispervoicetyping
+Terminal=false
+NoDisplay=true

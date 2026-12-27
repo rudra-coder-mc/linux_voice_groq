@@ -7,10 +7,10 @@ journald capture what failed, why it failed, and full tracebacks.
 """
 
 import logging
-from logging.handlers import RotatingFileHandler
 import os
 import sys
 import threading
+from logging.handlers import RotatingFileHandler
 
 DEFAULT_MAX_BYTES = 5 * 1024 * 1024  # 5 MB per file
 DEFAULT_BACKUP_COUNT = 3             # ~20 MB max total disk usage

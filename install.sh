@@ -1,70 +1,62 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$APP_DIR"
 
-echo "=========================================================="
-echo "  🎙️ Installing Whisper Voice-to-Text (Groq Turbo)"
-echo "=========================================================="
-echo ""
+echo "=== Installing Whisper Voice-to-Text (Groq Turbo) ==="
 
-# 1. Check Python 3
-if ! command -v python3 &>/dev/null; then
-    echo "❌ Python 3 is required. Please install python3."
-    exit 1
+# 1. Install system dependencies (uses GTK4 + Libadwaita + LayerShell, no tkinter required)
+if command -v dnf &>/dev/null; then
+    echo "• Installing system packages (Fedora)..."
+    sudo dnf install -y \
+        ffmpeg wl-clipboard pulseaudio-utils libnotify \
+        python3-requests python3-dbus python3-gobject python3-cairo \
+        gtk4 libadwaita gtk4-layer-shell
+elif command -v apt-get &>/dev/null; then
+    echo "• Installing system packages (Ubuntu/Debian)..."
+    sudo apt-get update -y
+    sudo apt-get install -y \
+        ffmpeg wl-clipboard pulseaudio-utils libnotify-bin \
+        python3-requests python3-dbus python3-gi python3-cairo \
+        gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gtk4layershell-1.0
+elif command -v pacman &>/dev/null; then
+    echo "• Installing system packages (Arch)..."
+    sudo pacman -S --needed --noconfirm \
+        ffmpeg wl-clipboard libpulse libnotify \
+        python-requests python-dbus python-gobject python-cairo \
+        gtk4 libadwaita gtk4-layer-shell
+else
+    echo "⚠️ Unsupported package manager; install ffmpeg, wl-clipboard, libpulse, libnotify, requests, dbus-python, PyGObject, PyCairo, GTK4, Libadwaita, and gtk4-layer-shell manually."
 fi
 
-# 2. Check & install Python dependencies
-echo "📦 Checking Python requirements..."
-python3 -m pip install -r requirements.txt --quiet --user || true
+# 2. Verify Python runtime bindings
+python3 - <<'PY'
+import cairo, dbus, gi, requests
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+print("• Verified system Python GTK4/Libadwaita/Cairo/DBus/requests bindings.")
+PY
 
-# 3. Check system dependencies
-MISSING_PKGS=()
-for pkg in ffmpeg wl-copy paplay notify-send; do
-    if ! command -v "$pkg" &>/dev/null; then
-        MISSING_PKGS+=("$pkg")
-    fi
-done
+# 3. Ensure helper scripts are executable
+chmod +x "$APP_DIR/toggle.sh" "$APP_DIR/setup_shortcut.sh" "$APP_DIR/enable_autopaste.sh"
 
-if [ ${#MISSING_PKGS[@]} -ne 0 ]; then
-    echo "⚠️ The following system utilities were not found: ${MISSING_PKGS[*]}"
-    echo "   • On Fedora: sudo dnf install -y ffmpeg wl-clipboard pulseaudio-utils libnotify python3-tkinter"
-    echo "   • On Ubuntu/Debian: sudo apt install -y ffmpeg wl-clipboard pulseaudio-utils libnotify-bin python3-tk python3-dbus"
-    echo "   • On Arch: sudo pacman -S --needed ffmpeg wl-clipboard libpulse libnotify tk python-dbus"
-    echo ""
-fi
-
-# 4. Make all scripts executable
-chmod +x "$APP_DIR/whisper_app.py"
-chmod +x "$APP_DIR/toggle.sh"
-chmod +x "$APP_DIR/setup_shortcut.sh"
-chmod +x "$APP_DIR/enable_autopaste.sh"
-
-# 5. Add user to 'input' group for kernel evdev (Tap Right Ctrl listener) and uinput
+# 4. Add user to 'input' group for evdev (Right Ctrl listener) and /dev/uinput
 if ! groups "$USER" 2>/dev/null | grep -q "\binput\b"; then
-    echo "👤 Adding $USER to 'input' group for zero-latency Alt key dictation..."
-    sudo usermod -aG input "$USER" 2>/dev/null || true
+    echo "• Adding $USER to 'input' group for Right Ctrl dictation..."
+    sudo usermod -aG input "$USER"
 fi
 
-# 6. Configure Autostart, Desktop Launcher, and KRunner (Alt+Space)
-echo "🔧 Configuring Autostart and Desktop application launcher..."
+# 5. Configure systemd service, desktop entries, and KRunner metadata
 "$APP_DIR/setup_shortcut.sh"
 
-# 7. Optional auto-paste udev rule setup
-echo ""
-read -p "❓ Do you want to configure Direct Auto-Paste (/dev/uinput permissions)? [Y/n]: " -r ENABLE_AP
+# 6. Optional auto-paste udev rule setup
+read -p "Configure direct auto-paste (/dev/uinput udev rule)? [Y/n]: " -r ENABLE_AP
 ENABLE_AP=${ENABLE_AP:-Y}
 if [[ "$ENABLE_AP" =~ ^[Yy]$ ]]; then
-    "$APP_DIR/enable_autopaste.sh" || true
+    "$APP_DIR/enable_autopaste.sh"
 fi
 
-echo ""
-echo "=========================================================="
-echo "  🎉 Installation Complete!"
-echo "=========================================================="
-echo "• Start dictating anywhere: Tap 'Right Ctrl' (single click)"
-echo "• Stop dictating & Paste:   Tap 'Right Ctrl' again"
-echo "• Search & Open App:        Press Alt + Space, type 'voice'"
-echo "• Service Status:           systemctl --user status whisper-voice-typing"
-echo "=========================================================="
+echo "=== Installation Complete! ==="
+echo "• Start/stop dictating: Tap Right Ctrl"
+echo "• Service status:       systemctl --user status whisper-voice-typing.service"

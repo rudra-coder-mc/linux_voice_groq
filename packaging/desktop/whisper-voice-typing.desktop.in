@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Name=Voice Typing & Dictation (Whisper AI)
+GenericName=Voice to Text Dictation & Notes
+Comment=Fast AI Voice-to-Text dictation and voice notepad powered by Groq Whisper Turbo
+Exec=env PYTHONPATH=@APP_DIR@/src /usr/bin/python3 -m whisper_typing
+Icon=whisper-voice-typing
+StartupWMClass=io.github.whispervoicetyping
+Terminal=false
+Categories=Utility;Audio;Office;Accessibility;
+Keywords=voice;speech;dictate;dictation;whisper;typing;audio;groq;microphone;mic;notes;record;talk;stt;sound;
+StartupNotify=false
+Actions=ToggleRecord;ShowNotepad;
+
+[Desktop Action ToggleRecord]
+Name=Start / Stop Voice Recording
+Exec=@APP_DIR@/toggle.sh
+Icon=media-record
+
+[Desktop Action ShowNotepad]
+Name=Open Voice Notepad & Settings
+Exec=env PYTHONPATH=@APP_DIR@/src /usr/bin/python3 -m whisper_typing --show
+Icon=accessories-text-editor
