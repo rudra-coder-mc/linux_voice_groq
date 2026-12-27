@@ -149,6 +149,7 @@ def _sample_wav_level(path=AUDIO_TMP_PATH):
 STATE_COLORS = {
     "recording": (1.0, 0.27, 0.23),      # Apple system ruby red
     "transcribing": (1.0, 0.80, 0.22),   # warm amber-gold
+    "polishing": (0.72, 0.56, 1.0),      # soft violet/lavender
     "success": (0.19, 0.82, 0.35),       # Apple system emerald green
     "error": (1.0, 0.41, 0.38),          # soft coral red
 }
@@ -257,6 +258,9 @@ class DynamicIslandWhisper:
         elif self.state == "transcribing":
             tw, _ = self._measure_text("Transcribing...", self.font_main)
             return max(196.0, min(MAX_PILL_W, 48 + tw + 24))
+        elif self.state == "polishing":
+            tw, _ = self._measure_text("Polishing...", self.font_main)
+            return max(184.0, min(MAX_PILL_W, 48 + tw + 24))
         elif self.state == "success":
             chip = "Pasted" if self.auto_pasted else "Copied"
             cw, _ = self._measure_text(chip, self.font_chip)
@@ -365,6 +369,14 @@ class DynamicIslandWhisper:
         self.state = "transcribing"
         self.state_start = time.monotonic()
         self.target_color = STATE_COLORS["transcribing"]
+        self.target_w = self._compute_target_width()
+        self._enter_if_needed(self.target_w)
+
+    def show_polishing(self):
+        self._cancel_hide_timer()
+        self.state = "polishing"
+        self.state_start = time.monotonic()
+        self.target_color = STATE_COLORS["polishing"]
         self.target_w = self._compute_target_width()
         self._enter_if_needed(self.target_w)
 
@@ -512,13 +524,16 @@ class DynamicIslandWhisper:
         cr.rectangle(x, y, w, h)
         cr.fill()
 
-        # Moving sheen during transcription
-        if self.state == "transcribing":
+        # Moving sheen during transcription or AI polishing
+        if self.state in ("transcribing", "polishing"):
             sweep_pos = ((self.phase * 0.72) % 1.6) - 0.3
             sx = x + sweep_pos * w
             sheen = cairo.LinearGradient(sx - 56, 0, sx + 56, 0)
             sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.0)
-            sheen.add_color_stop_rgba(0.5, 1.0, 0.95, 0.78, 0.09 * alpha)
+            if self.state == "polishing":
+                sheen.add_color_stop_rgba(0.5, 0.88, 0.80, 1.0, 0.11 * alpha)
+            else:
+                sheen.add_color_stop_rgba(0.5, 1.0, 0.95, 0.78, 0.09 * alpha)
             sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
             cr.set_source(sheen)
             cr.rectangle(x, y, w, h)
@@ -727,6 +742,18 @@ class DynamicIslandWhisper:
                 (1.0, 0.93, 0.72, 0.96 * alpha),
             )
 
+        elif self.state == "polishing":
+            self._draw_spinner(cr, px + 26, cy, alpha, color)
+            dots = "." * (int(self.phase * 2.5) % 4)
+            self._draw_text(
+                cr,
+                f"Polishing{dots}",
+                px + 48,
+                cy,
+                self.font_main,
+                (0.90, 0.84, 1.0, 0.96 * alpha),
+            )
+
         elif self.state == "success":
             self._draw_checkmark(cr, px + 26, cy, alpha, color)
             chip = "Pasted" if self.auto_pasted else "Copied"
@@ -791,6 +818,8 @@ def _start_stdin_reader(hud, app):
                     GLib.idle_add(hud.show_recording, msg.get("elapsed", 0.0))
                 elif cmd == "transcribing":
                     GLib.idle_add(hud.show_transcribing)
+                elif cmd == "polishing":
+                    GLib.idle_add(hud.show_polishing)
                 elif cmd == "success":
                     GLib.idle_add(
                         hud.show_success,
@@ -839,6 +868,8 @@ def main():
                     state = arg.split("=", 1)[1]
             if state == "transcribing":
                 hud.show_transcribing()
+            elif state == "polishing":
+                hud.show_polishing()
             elif state == "success":
                 hud.show_success("Hello, this is a polished voice transcription.", True, 4500)
             elif state == "error":

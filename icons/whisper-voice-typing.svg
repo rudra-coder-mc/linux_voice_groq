@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="sttBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8b5cf6"/>
+      <stop offset="55%" stop-color="#a855f7"/>
+      <stop offset="100%" stop-color="#f43f5e"/>
+    </linearGradient>
+    <linearGradient id="sttShine" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="48%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#sttBg)"/>
+  <rect x="4.75" y="4.75" width="54.5" height="54.5" rx="15.25" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.5"/>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#sttShine)"/>
+  <!-- Microphone capsule -->
+  <rect x="24" y="13" width="16" height="24" rx="8" fill="#ffffff"/>
+  <!-- Mic cradle arc -->
+  <path d="M18 30 C18 38.8 24.3 45 32 45 C39.7 45 46 38.8 46 30" fill="none" stroke="#ffffff" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Stand stem and base -->
+  <line x1="32" y1="45" x2="32" y2="51.5" stroke="#ffffff" stroke-width="4.2" stroke-linecap="round"/>
+  <line x1="23.5" y1="51.5" x2="40.5" y2="51.5" stroke="#ffffff" stroke-width="4.2" stroke-linecap="round"/>
+</svg>

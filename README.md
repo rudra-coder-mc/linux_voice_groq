@@ -9,6 +9,7 @@ Dictate anywhere by simply tapping the **`Right Ctrl`** key (both Alt keys remai
 ## ✨ Key Features
 
 - ⚡ **Near-Instant Inference**: Transcribes speech in under 300ms using Groq's high-speed LPU inference with `whisper-large-v3-turbo`.
+- ✨ **AI Transcript Polishing (Wispr Flow Style)**: Optionally runs a fast second pass on Groq (`qwen/qwen3.8-27b` by default, or `openai/gpt-oss-120b` / `openai/gpt-oss-20b`) to remove filler words, resolve self-corrections ("sorry, not 3, make it 4"), fix homophones using custom terms, and format spoken lists cleanly—falling back safely to the raw Whisper transcript if the request fails.
 - 🗜️ **Built-in FFmpeg Audio Compression**: Automatically converts raw WAV audio to speech-optimized 32kbps audio on-the-fly, reducing file size by **8x–10x** (from 1–2 MB down to ~100 KB) in ~150ms. Eliminates network latency and upload delays.
 - ⌨️ **Single-Key Toggle (`Tap Right Ctrl`)**: Tap `Right Ctrl` once to start dictation; tap again to stop, transcribe, and paste. Both Alt keys are excluded so normal shortcuts and Electron menu bars are never triggered, and holding `Right Ctrl` with another key still works as a normal Ctrl shortcut.
 - 🎯 **Direct Auto-Paste (`Ctrl + V`)**: Simulates native keystrokes via `/dev/uinput` to directly type the transcribed text into whatever window is focused.
