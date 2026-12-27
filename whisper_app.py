@@ -20,6 +20,8 @@ import signal
 import socket
 import struct
 import fcntl
+import logging
+import collections
 import threading
 import subprocess
 import requests
@@ -30,6 +32,12 @@ import dbus.mainloop.glib
 from gi.repository import GLib
 from tkinter import ttk, messagebox, filedialog
 from datetime import datetime
+
+from diag_log import install_exception_hooks, log_startup, setup_logger, start_stderr_pump
+
+LOG = logging.getLogger("whisper-voice-typing")
+LOG_DIR = os.path.expanduser("~/.local/share/groq-whisper/logs")
+LOG_FILE_NAME = "whisper.log"
 
 CONFIG_DIR = os.path.expanduser("~/.config/groq-whisper")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
@@ -120,18 +128,26 @@ def play_sound(sound_name):
             pass
 
 def copy_to_clipboard(text):
-    try:
-        proc = subprocess.Popen(["wl-copy"], stdin=subprocess.PIPE)
-        proc.communicate(input=text.encode("utf-8"))
-        return True
-    except Exception:
+    errors = []
+    for cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"]):
         try:
-            proc = subprocess.Popen(["xclip", "-selection", "clipboard"], stdin=subprocess.PIPE)
-            proc.communicate(input=text.encode("utf-8"))
-            return True
+            proc = subprocess.run(
+                cmd,
+                input=text.encode("utf-8"),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=3,
+            )
+            if proc.returncode == 0:
+                return True
+            err = (proc.stderr or b"").decode("utf-8", errors="ignore").strip()
+            errors.append(f"{cmd[0]} rc={proc.returncode}" + (f": {err}" if err else ""))
+        except FileNotFoundError:
+            errors.append(f"{cmd[0]} not found")
         except Exception as e:
-            print(f"Clipboard copy error: {e}")
-            return False
+            errors.append(f"{cmd[0]} error: {e}")
+    LOG.error("Clipboard copy failed: %s", "; ".join(errors))
+    return False
 
 def can_uinput():
     try:
@@ -174,9 +190,9 @@ class VirtualKeyboard:
             os.write(self.fd, dev_struct)
             fcntl.ioctl(self.fd, UI_DEV_CREATE)
             self.available = True
-            print("Virtual keyboard device initialized successfully.")
+            LOG.info("Virtual keyboard device initialized successfully (/dev/uinput)")
         except Exception as e:
-            print(f"Virtual keyboard init error: {e}")
+            LOG.warning("Virtual keyboard init error: %s", e)
             self.available = False
             self.fd = None
 
@@ -210,7 +226,7 @@ class VirtualKeyboard:
             emit(KEY_LEFTCTRL, 0)
             return True
         except Exception as e:
-            print(f"Paste simulation error: {e}")
+            LOG.error("Paste simulation error: %s", e)
             return False
 
 virtual_keyboard = VirtualKeyboard()
@@ -234,6 +250,16 @@ class AudioRecorder:
         self.process = None
         self.is_recording = False
         self.start_time = 0
+        self._stderr_lines = collections.deque(maxlen=30)
+
+    def _drain_stderr(self, proc):
+        try:
+            for line in proc.stderr:
+                line = line.strip()
+                if line:
+                    self._stderr_lines.append(line)
+        except Exception:
+            pass
 
     def start(self):
         if self.is_recording:
@@ -241,8 +267,8 @@ class AudioRecorder:
         if os.path.exists(AUDIO_TMP_PATH):
             try:
                 os.remove(AUDIO_TMP_PATH)
-            except Exception:
-                pass
+            except Exception as exc:
+                LOG.warning("Failed to remove old recording file %s: %s", AUDIO_TMP_PATH, exc)
 
         cmd = [
             "ffmpeg", "-y",
@@ -253,14 +279,26 @@ class AudioRecorder:
             "-c:a", "pcm_s16le",
             AUDIO_TMP_PATH
         ]
+        self._stderr_lines.clear()
         try:
             self.process = subprocess.Popen(
                 cmd,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
             )
+            threading.Thread(
+                target=self._drain_stderr,
+                args=(self.process,),
+                name="ffmpeg-rec-stderr",
+                daemon=True,
+            ).start()
             time.sleep(0.06)
-            if self.process.poll() is not None:
+            rc = self.process.poll()
+            if rc is not None:
+                tail = " | ".join(list(self._stderr_lines)[-5:])
+                LOG.error("ffmpeg failed to start recording (rc=%s): %s", rc, tail or "no stderr output")
                 self.process = None
                 self.is_recording = False
                 return False
@@ -268,7 +306,7 @@ class AudioRecorder:
             self.start_time = time.time()
             return True
         except Exception as e:
-            print(f"Failed to start ffmpeg: {e}")
+            LOG.exception("Failed to start ffmpeg recorder: %s", e)
             self.is_recording = False
             return False
 
@@ -276,18 +314,24 @@ class AudioRecorder:
         if not self.is_recording or not self.process:
             return None, 0
         self.is_recording = False
+        rc = None
         try:
             self.process.send_signal(signal.SIGINT)
-            self.process.wait(timeout=4)
-        except Exception:
+            rc = self.process.wait(timeout=4)
+        except Exception as exc:
+            LOG.warning("ffmpeg did not exit cleanly on SIGINT (%s); killing", exc)
             try:
                 self.process.kill()
+                rc = self.process.wait(timeout=2)
             except Exception:
                 pass
         self.process = None
         duration = time.time() - self.start_time
-        if os.path.exists(AUDIO_TMP_PATH) and os.path.getsize(AUDIO_TMP_PATH) > 1000:
+        size = os.path.getsize(AUDIO_TMP_PATH) if os.path.exists(AUDIO_TMP_PATH) else 0
+        if size > 1000:
             return AUDIO_TMP_PATH, duration
+        tail = " | ".join(list(self._stderr_lines)[-5:])
+        LOG.warning("Recording stopped with usable audio missing (duration=%.2fs, size=%dB, rc=%s): %s", duration, size, rc, tail or "no stderr")
         return None, duration
 
 
@@ -324,19 +368,21 @@ def compress_audio(audio_path):
                 except Exception:
                     pass
             t0 = time.time()
-            res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+            res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=5)
             if res.returncode == 0 and os.path.exists(out_file) and os.path.getsize(out_file) > 200:
                 orig_sz = os.path.getsize(audio_path)
                 comp_sz = os.path.getsize(out_file)
                 dt = (time.time() - t0) * 1000
                 ratio = (orig_sz / comp_sz) if comp_sz > 0 else 1.0
-                print(f"[FFmpeg Compression] {orig_sz / 1024:.1f} KB -> {comp_sz / 1024:.1f} KB ({ratio:.1f}x smaller) in {dt:.0f}ms")
+                LOG.info("[FFmpeg Compression] %.1f KB -> %.1f KB (%.1fx smaller) in %.0fms", orig_sz / 1024, comp_sz / 1024, ratio, dt)
                 return out_file
+            err_tail = (res.stderr or "").strip().splitlines()[-3:]
+            LOG.warning("[FFmpeg Compression] %s failed (rc=%s): %s", cmd[4], res.returncode, " | ".join(err_tail) or "no stderr")
         except Exception as e:
-            print(f"[FFmpeg Compression] Encoder error: {e}")
+            LOG.warning("[FFmpeg Compression] Encoder error: %s", e)
             continue
 
-    print("[FFmpeg Compression] Compression failed, falling back to original audio.")
+    LOG.warning("[FFmpeg Compression] Compression failed, falling back to original audio.")
     return audio_path
 
 
@@ -387,10 +433,14 @@ def transcribe_audio_groq(audio_path, api_key, model="whisper-large-v3-turbo", l
                 msg = err_data.get("error", {}).get("message", resp.text)
             except Exception:
                 msg = resp.text
-            return False, f"Groq API Error ({resp.status_code}): {msg}"
+            err_msg = f"Groq API Error ({resp.status_code}): {msg}"
+            LOG.error("%s", err_msg)
+            return False, err_msg
     except requests.exceptions.Timeout:
+        LOG.error("Groq API request timed out after 30s")
         return False, "Error: Groq API request timed out."
     except Exception as e:
+        LOG.exception("Error calling Groq API: %s", e)
         return False, f"Error calling Groq API: {str(e)}"
     finally:
         if upload_file != audio_path and os.path.exists(upload_file):
@@ -477,6 +527,8 @@ class FloatingHud:
         self._lock = threading.Lock()
         self._script = os.path.join(SCRIPT_DIR, "hud_overlay.py")
         self._closed = False
+        self._last_fail_time = 0.0
+        self._respawn_backoff = 3.0
         self._ensure_proc()
         atexit.register(self.shutdown)
 
@@ -486,20 +538,25 @@ class FloatingHud:
         with self._lock:
             if self._proc is not None and self._proc.poll() is None:
                 return self._proc
+            if self._last_fail_time and (time.monotonic() - self._last_fail_time) < self._respawn_backoff:
+                return None
             try:
                 proc = subprocess.Popen(
                     [sys.executable, self._script],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
                     text=True,
                     bufsize=1,
                 )
                 self._proc = proc
-                threading.Thread(target=self._read_events, args=(proc,), daemon=True).start()
+                LOG.info("[Whisper HUD] Launched hud_overlay.py (pid=%d)", proc.pid)
+                start_stderr_pump(LOG, proc, "Whisper HUD")
+                threading.Thread(target=self._read_events, args=(proc,), name="hud-events", daemon=True).start()
                 return proc
             except Exception as exc:
-                print(f"[Whisper HUD] Failed to launch GTK4 overlay: {exc}", flush=True)
+                self._last_fail_time = time.monotonic()
+                LOG.exception("[Whisper HUD] Failed to launch GTK4 overlay: %s", exc)
                 self._proc = None
                 return None
 
@@ -513,10 +570,22 @@ class FloatingHud:
                     msg = json.loads(line)
                 except Exception:
                     continue
-                if msg.get("event") == "click" and self.on_click:
+                ev = msg.get("event")
+                if ev == "ready":
+                    self._last_fail_time = 0.0
+                    LOG.info("[Whisper HUD] Overlay ready (pid=%d)", proc.pid)
+                elif ev == "click" and self.on_click:
                     self.root.after(0, self.on_click)
-        except Exception:
-            pass
+        except Exception as exc:
+            LOG.warning("[Whisper HUD] Event reader error: %s", exc)
+        rc = proc.wait()
+        with self._lock:
+            if self._proc is proc:
+                self._proc = None
+            if not self._closed:
+                if rc != 0:
+                    self._last_fail_time = time.monotonic()
+                LOG.warning("[Whisper HUD] Overlay exited unexpectedly (pid=%d, rc=%s)", proc.pid, rc)
 
     def _send(self, payload):
         proc = self._ensure_proc()
@@ -1279,9 +1348,9 @@ class VoiceTypingApp:
                         conn.sendall(b"PONG\n")
                     conn.close()
             except Exception as e:
-                print(f"Socket server error: {e}")
+                LOG.error("Socket server error: %s", e)
 
-        threading.Thread(target=server_loop, daemon=True).start()
+        threading.Thread(target=server_loop, name="whisper-ipc", daemon=True).start()
 
     def _start_keyboard_listener(self):
         """
@@ -1307,6 +1376,8 @@ class VoiceTypingApp:
             key_down_time = 0.0
             other_pressed = False
 
+            last_no_dev_log = 0.0
+            last_no_fd_log = 0.0
             while True:
                 dev_paths = set()
                 for pattern in ['/dev/input/by-id/*kbd*', '/dev/input/by-path/*kbd*']:
@@ -1317,20 +1388,29 @@ class VoiceTypingApp:
                             pass
 
                 if not dev_paths:
+                    now = time.monotonic()
+                    if now - last_no_dev_log > 60.0:
+                        LOG.warning("[evdev] No keyboard devices found under /dev/input/by-{id,path}")
+                        last_no_dev_log = now
                     time.sleep(2.0)
                     continue
 
                 poller = select.poll()
                 open_fds = {}
+                open_errors = []
                 for p in dev_paths:
                     try:
                         fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK)
                         poller.register(fd, select.POLLIN | select.POLLERR | select.POLLHUP)
                         open_fds[fd] = p
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        open_errors.append(f"{p}: {exc}")
 
                 if not open_fds:
+                    now = time.monotonic()
+                    if now - last_no_fd_log > 60.0:
+                        LOG.warning("[evdev] Unable to open any keyboard device: %s", "; ".join(open_errors))
+                        last_no_fd_log = now
                     time.sleep(2.0)
                     continue
 
@@ -1399,28 +1479,50 @@ class VoiceTypingApp:
 
     def _start_tray_icon(self):
         def tray_thread():
-            try:
-                import dbus
-                import dbus.service
-                import dbus.mainloop.glib
-                from gi.repository import GLib
+            import dbus
+            import dbus.service
+            import dbus.mainloop.glib
+            from gi.repository import GLib
 
+            try:
                 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
                 bus = dbus.SessionBus()
                 service_name = f'org.kde.StatusNotifierItem-{os.getpid()}-1'
                 bus_name = dbus.service.BusName(service_name, bus)
                 self.tray_sni = VoiceTraySNI(bus, self)
+            except Exception as e:
+                LOG.error("[Whisper Tray] D-Bus setup error: %s", e)
+                return
 
-                watcher = bus.get_object('org.kde.StatusNotifierWatcher', '/StatusNotifierWatcher')
-                watcher_iface = dbus.Interface(watcher, 'org.kde.StatusNotifierWatcher')
-                watcher_iface.RegisterStatusNotifierItem(service_name)
+            max_attempts = 6
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    watcher = bus.get_object('org.kde.StatusNotifierWatcher', '/StatusNotifierWatcher')
+                    watcher_iface = dbus.Interface(watcher, 'org.kde.StatusNotifierWatcher')
+                    watcher_iface.RegisterStatusNotifierItem(service_name)
+                    LOG.info("[Whisper Tray] Registered %s with KDE StatusNotifierWatcher", service_name)
+                    break
+                except Exception as e:
+                    if attempt < max_attempts:
+                        delay = min(2 * attempt, 10)
+                        LOG.warning(
+                            "[Whisper Tray] Registration attempt %d/%d failed (%s); retrying in %ds",
+                            attempt,
+                            max_attempts,
+                            e,
+                            delay,
+                        )
+                        time.sleep(delay)
+                    else:
+                        LOG.error("[Whisper Tray] Registration failed after %d attempts: %s", max_attempts, e)
 
+            try:
                 loop = GLib.MainLoop()
                 loop.run()
             except Exception as e:
-                print(f'Tray registration error: {e}')
+                LOG.error("[Whisper Tray] GLib main loop error: %s", e)
 
-        threading.Thread(target=tray_thread, daemon=True).start()
+        threading.Thread(target=tray_thread, name="whisper-tray", daemon=True).start()
 
     def show_window(self):
         self.root.deiconify()
@@ -1475,12 +1577,27 @@ def main():
     if not start_minimized and send_socket_command("SHOW"):
         sys.exit(0)
 
-    root = tk.Tk()
-    app = VoiceTypingApp(root, start_minimized=start_minimized)
+    logger, log_path = setup_logger("whisper-voice-typing", LOG_DIR, LOG_FILE_NAME)
+    install_exception_hooks(logger)
+    log_startup(logger, "Whisper Voice Typing Daemon", log_path=log_path)
+    if not virtual_keyboard.available:
+        logger.warning("Virtual keyboard (/dev/uinput) unavailable at startup; auto-paste will retry on demand.")
+
+    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        logger.error("No graphical display available (DISPLAY/WAYLAND_DISPLAY unset); exiting so systemd does not hang.")
+        sys.exit(1)
+
+    try:
+        root = tk.Tk()
+        app = VoiceTypingApp(root, start_minimized=start_minimized)
+    except Exception:
+        logger.exception("Failed to initialize Whisper Voice Typing UI")
+        sys.exit(1)
 
     if auto_record:
         root.after(250, app.start_recording)
 
+    logger.info("Whisper Voice Typing Daemon initialized successfully (start_minimized=%s)", start_minimized)
     root.mainloop()
 
 

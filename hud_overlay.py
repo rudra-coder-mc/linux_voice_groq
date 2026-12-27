@@ -15,6 +15,7 @@ import struct
 import sys
 import threading
 import time
+import traceback
 
 # Must be loaded BEFORE libwayland-client / GTK initialization.
 try:
@@ -815,10 +816,22 @@ def _start_stdin_reader(hud, app):
 def main():
     demo = "--demo" in sys.argv
     app = Gtk.Application(application_id=None)
+    failed = [False]
 
     def on_activate(gtk_app):
+        if Gdk.Display.get_default() is None:
+            print("[Whisper HUD] No graphical display available (DISPLAY/WAYLAND_DISPLAY unset).", file=sys.stderr, flush=True)
+            failed[0] = True
+            gtk_app.quit()
+            return
+        try:
+            hud = DynamicIslandWhisper(gtk_app)
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+            failed[0] = True
+            gtk_app.quit()
+            return
         gtk_app.hold()
-        hud = DynamicIslandWhisper(gtk_app)
         if demo:
             state = "recording"
             for arg in sys.argv[1:]:
@@ -839,6 +852,8 @@ def main():
 
     app.connect("activate", on_activate)
     app.run([])
+    if failed[0]:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

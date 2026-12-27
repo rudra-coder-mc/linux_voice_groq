@@ -70,12 +70,12 @@ RestartSec=3
 Environment=PYTHONUNBUFFERED=1
 
 [Install]
-WantedBy=graphical-session.target default.target
+WantedBy=graphical-session.target
 EOF
 
 if command -v systemctl &>/dev/null; then
     systemctl --user daemon-reload || true
-    systemctl --user enable whisper-voice-typing.service || true
+    systemctl --user reenable whisper-voice-typing.service || true
     systemctl --user restart whisper-voice-typing.service || true
 fi
 
@@ -86,6 +86,6 @@ chmod +x "$DESKTOP_ICON"
 gio set "$DESKTOP_ICON" metadata::trusted true 2>/dev/null || true
 
 echo "✅ Whisper Voice Typing successfully registered:"
-echo "   • Autostart on boot/login enabled via systemd and ~/.config/autostart"
+echo "   • Autostart on login enabled via systemd (graphical-session.target)"
 echo "   • Searchable in KRunner (Alt+Space) with keywords 'voice', 'speech', 'whisper', etc."
 echo "   • Desktop icon created at ~/Desktop/Whisper Voice Typing.desktop"
